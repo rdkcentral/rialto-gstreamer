@@ -41,6 +41,7 @@
 #include "IMediaPipeline.h"
 #include "IMessageQueue.h"
 #include "IPullModePlaybackDelegate.h"
+#include "IVideoFrameCapture.h"
 #include "MediaCommon.h"
 #include "MediaPlayerClientBackendInterface.h"
 #include "PullModeRequestPark.h"
@@ -352,6 +353,13 @@ public:
     void setStopping(bool stopping);
 
     void setVideoRectangle(const std::string &rectangleString);
+
+    /**
+     * @brief Sets the video frame capture to attach at commit, or clears it with null.
+     *
+     * @retval false, changing nothing, once allSourcesAttached() was sent.
+     */
+    bool setVideoFrameCapture(const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture);
     std::string getVideoRectangle();
 
     bool handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo);
@@ -404,6 +412,7 @@ private:
     std::mutex m_metricSubscriptionSetMutex;
     guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> m_videoFrameCapture; // event loop only
     bool m_isStopping = false;
     int32_t m_audioStreams;
     int32_t m_videoStreams;
