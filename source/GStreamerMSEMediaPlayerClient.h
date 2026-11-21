@@ -350,6 +350,7 @@ public:
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
     void sendAllSourcesAttachedIfPossible();
+    void postVideoFrameCaptureError(const std::string &message);
     void setStopping(bool stopping);
 
     void setVideoRectangle(const std::string &rectangleString);
@@ -413,6 +414,7 @@ private:
     guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
     std::shared_ptr<firebolt::rialto::IVideoFrameCapture> m_videoFrameCapture; // event loop only
+    bool m_videoFrameCaptureFailed = false;                                    // event loop only
     bool m_isStopping = false;
     int32_t m_audioStreams;
     int32_t m_videoStreams;
