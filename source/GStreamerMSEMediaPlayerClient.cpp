@@ -1176,14 +1176,15 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
             }
 
             const OutputProtectionMode kMode{sourceIt->second.m_outputProtectionMode};
+            // Copy what is needed before posting: a synchronous bus handler may detach the source
+            RialtoMSEBaseSink *rialtoSink = sourceIt->second.m_rialtoSink;
+            const char *kMediaType{toString(sourceIt->second.getType())};
             auto postOutputProtectionState = [&](const char *state)
             {
                 GstStructure *structure = gst_structure_new("rialto-output-protection", "state", G_TYPE_STRING, state,
-                                                            "media-type", G_TYPE_STRING,
-                                                            toString(sourceIt->second.getType()), nullptr);
-                return gst_element_post_message(GST_ELEMENT_CAST(sourceIt->second.m_rialtoSink),
-                                                gst_message_new_element(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink),
-                                                                        structure));
+                                                            "media-type", G_TYPE_STRING, kMediaType, nullptr);
+                return gst_element_post_message(GST_ELEMENT_CAST(rialtoSink),
+                                                gst_message_new_element(GST_OBJECT_CAST(rialtoSink), structure));
             };
 
             if (firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED == error)
@@ -1215,9 +1216,8 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                 GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
                                                           "HDCP Output Protection Error", "error", G_TYPE_STRING,
                                                           toString(error), nullptr);
-                GstMessage *message =
-                    gst_message_new_application(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink), hdcpMsg);
-                result = gst_element_post_message(GST_ELEMENT_CAST(sourceIt->second.m_rialtoSink), message);
+                GstMessage *message = gst_message_new_application(GST_OBJECT_CAST(rialtoSink), hdcpMsg);
+                result = gst_element_post_message(GST_ELEMENT_CAST(rialtoSink), message);
                 if (!result)
                 {
                     GST_WARNING("Failed to post HDCPProtectionFailure application message");
