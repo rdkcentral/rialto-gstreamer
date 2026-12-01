@@ -414,6 +414,12 @@ void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const
                                                       "observation-kind", G_TYPE_UINT, static_cast<guint>(event.phase),
                                                       "source_id", G_TYPE_UINT, sourceId, nullptr);
 
+    if (!metricStructure)
+    {
+        GST_WARNING("Failed to create media-pipeline-metric message for sourceId=%d", sourceId);
+        return;
+    }
+
     if (event.presentationTimeStampNs.has_value())
     {
         gst_structure_set(metricStructure, "pts-ns", G_TYPE_INT64,
@@ -432,12 +438,6 @@ void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const
 
     gst_structure_set(metricStructure, "observed-at-monotonic-ns", G_TYPE_UINT64, event.observedAtMonotonicNs,
                       "observed-at-unix-ns", G_TYPE_INT64, event.observedAtUnixNs, nullptr);
-
-    if (!metricStructure)
-    {
-        GST_WARNING("Failed to create media-pipeline-metric message for sourceId=%d", sourceId);
-        return;
-    }
 
     GstMessage *metricMessage =
         gst_message_new_application(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink), metricStructure);
