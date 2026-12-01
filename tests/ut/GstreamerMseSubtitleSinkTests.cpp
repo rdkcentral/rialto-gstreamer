@@ -422,7 +422,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldAllowUserControlsAndPauseResumeAfter
     GstElement *pipeline = createPipelineWithSink(sink);
 
     load(pipeline);
-    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(testing::AnyNumber()).WillRepeatedly(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(3).WillRepeatedly(Return(true));
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
     const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
     allSourcesWillBeAttached();
@@ -455,6 +455,11 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldAllowUserControlsAndPauseResumeAfter
     setPlayingState(pipeline);
     sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PLAYING);
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, true)).WillOnce(Return(true));
+    g_object_set(sink, "mute", TRUE, nullptr);
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier("SERVICE3")).WillOnce(Return(true));
+    g_object_set(sink, "text-track-identifier", "SERVICE3", nullptr);
 
     setNullState(pipeline, sourceId);
     gst_caps_unref(caps);
