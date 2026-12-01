@@ -57,3 +57,11 @@ TEST(OutputProtectionModeTests, ShouldDefaultToErrorForOtherPipelines)
     EXPECT_EQ(resolveOutputProtectionMode("auto", nullptr, "netflix-pipeline"), OutputProtectionMode::ERROR);
     EXPECT_EQ(resolveOutputProtectionMode("", nullptr, ""), OutputProtectionMode::ERROR);
 }
+
+TEST(OutputProtectionModeTests, ShouldConvertModeToString)
+{
+    EXPECT_STREQ(toString(OutputProtectionMode::LEGACY), "legacy");
+    EXPECT_STREQ(toString(OutputProtectionMode::NOTIFY), "notify");
+    EXPECT_STREQ(toString(OutputProtectionMode::ERROR), "error");
+    EXPECT_STREQ(toString(static_cast<OutputProtectionMode>(-1)), "legacy");
+}
