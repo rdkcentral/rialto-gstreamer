@@ -1441,6 +1441,13 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                                                          GST_STREAM_ERROR_DECRYPT);
                 result = true;
             }
+            else if (sourceIt->second.getType() == firebolt::rialto::MediaSourceType::SUBTITLE &&
+                     (firebolt::rialto::PlaybackError::UNKNOWN == error ||
+                      firebolt::rialto::PlaybackError::DECRYPTION == error))
+            {
+                GST_INFO("Ignoring playback error '%s' on subtitle source", toString(error));
+                result = true;
+            }
             else
             {
                 // For other playback errors, fail the pipeline from rialto-gstreamer
