@@ -1176,8 +1176,12 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
             }
 
             const OutputProtectionMode kMode{sourceIt->second.m_outputProtectionMode};
-            // Copy what is needed before posting: a synchronous bus handler may detach the source
+            // Copy what is needed and hold a sink reference before posting: a synchronous bus handler may detach
+            // the source and release the sink
             RialtoMSEBaseSink *rialtoSink = sourceIt->second.m_rialtoSink;
+            std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)> sinkRef{static_cast<RialtoMSEBaseSink *>(
+                                                                                        gst_object_ref(rialtoSink)),
+                                                                                    &gst_object_unref};
             const char *kMediaType{toString(sourceIt->second.getType())};
             auto postOutputProtectionState = [&](const char *state)
             {
