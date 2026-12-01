@@ -382,6 +382,90 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventValueNotPrese
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldKeepPlayingWhenSubtitleSourceReportsPlaybackError)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    auto mediaPipelineClient{m_mediaPipelineClient.lock()};
+    ASSERT_TRUE(mediaPipelineClient);
+    mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+
+    EXPECT_FALSE(waitForMessage(pipeline, GST_MESSAGE_ERROR));
+
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAllowUserControlsAndPauseResumeAfterSubtitleError)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    auto mediaPipelineClient{m_mediaPipelineClient.lock()};
+    ASSERT_TRUE(mediaPipelineClient);
+    mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, true)).WillOnce(Return(true));
+    g_object_set(sink, "mute", TRUE, nullptr);
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier("SERVICE2")).WillOnce(Return(true));
+    g_object_set(sink, "text-track-identifier", "SERVICE2", nullptr);
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, false)).WillOnce(Return(true));
+    g_object_set(sink, "mute", FALSE, nullptr);
+
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldForwardNewSegmentPositionsAfterSubtitleError)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    auto mediaPipelineClient{m_mediaPipelineClient.lock()};
+    ASSERT_TRUE(mediaPipelineClient);
+    mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+
+    for (guint64 position : {guint64{30 * GST_SECOND}, guint64{5 * GST_SECOND}})
+    {
+        GstSegment segment;
+        gst_segment_init(&segment, GST_FORMAT_TIME);
+        segment.start = position;
+        segment.position = position;
+        EXPECT_CALL(m_mediaPipelineMock, setSourcePosition(sourceId, position, false, 1.0, GST_CLOCK_TIME_NONE))
+            .WillOnce(Return(true));
+        EXPECT_TRUE(
+            rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_segment(&segment)));
+    }
+
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
 {
     constexpr guint64 kOffset{4325};
