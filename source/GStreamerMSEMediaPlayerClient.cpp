@@ -28,6 +28,7 @@
 #include <chrono>
 #include <thread>
 
+#define GST_CAT_DEFAULT rialtoGStreamerCat
 namespace
 {
 // The start time of segment might differ from the first sample which is injected.
@@ -97,7 +98,6 @@ bool isOutputProtectionReported(const std::shared_ptr<IPullModePlaybackDelegate>
     return kResult;
 }
 } // namespace
-#define GST_CAT_DEFAULT rialtoGStreamerCat
 GStreamerMSEMediaPlayerClient::GStreamerMSEMediaPlayerClient(
     const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory,
     const std::shared_ptr<firebolt::rialto::client::MediaPlayerClientBackendInterface> &MediaPlayerClientBackend,
