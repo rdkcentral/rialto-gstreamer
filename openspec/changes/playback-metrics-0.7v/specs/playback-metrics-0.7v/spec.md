@@ -7,14 +7,14 @@ This capability ensures the GStreamer client accepts only the Rialto-enriched 0.
 ## ADDED Requirements
 
 ### Requirement: Client accepts only the enriched 0.7 metric envelope
-The GStreamer client SHALL validate the metric structure name, required fields, and field types before handling a metric event. It MUST accept the 0.7 names `metric`, `observation-kind`, optional `pts-ns`, `duration-ns`, and `count`, plus required server-enriched `source_id` and `session_id` values.
+The GStreamer client SHALL validate the metric structure name, required fields, and field types before handling a metric event. It MUST accept the 0.7 names `metric`, `observation-kind`, optional `pts-ns`, `duration-ns`, and `count`, plus required server-enriched `source-id` and `session_id` values.
 
 #### Scenario: Valid 0.7 enriched message is accepted
-- **WHEN** the client receives a `media-pipeline-metric` message containing `metric` and `observation-kind` as `G_TYPE_UINT`, populated `source_id` and `session_id`, and only valid optional fields
+- **WHEN** the client receives a `media-pipeline-metric` message containing `metric` and `observation-kind` as `G_TYPE_UINT`, populated `source-id` and `session_id`, and only valid optional fields
 - **THEN** the client accepts the message and continues through the normal dispatch path
 
 #### Scenario: Message missing required server context is rejected
-- **WHEN** the client receives a metric message without `source_id` or `session_id`
+- **WHEN** the client receives a metric message without `source-id` or `session_id`
 - **THEN** the client rejects the message before callback dispatch or bus posting
 
 ### Requirement: Legacy metric fields are rejected

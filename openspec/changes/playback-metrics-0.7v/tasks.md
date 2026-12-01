@@ -2,7 +2,7 @@
 
 ## 1. Update metric validation
 
-- [x] 1.1 Update the GStreamer client validator to accept the 0.7 raw metric payload and verify required `metric`, `observation-kind`, and `source_id` fields are present and correctly typed. `session_id` is not part of the SoC raw payload; it is added by Rialto from `GST_MESSAGE_SRC()` at the enrichment boundary and is validated only on the enriched IPC payload.
+- [x] 1.1 Update the GStreamer client validator to accept the 0.7 raw metric payload and verify required `metric`, `observation-kind`, and `source-id` fields are present and correctly typed. `session_id` is not part of the SoC raw payload; it is added by Rialto from `GST_MESSAGE_SRC()` at the enrichment boundary and is validated only on the enriched IPC payload.
 - [x] 1.2 Enforce metric-specific `count` and `duration-ns` rules for occurrence vs. episode metrics, and verify the scenario tests for valid and invalid combinations pass.
 
 ## 2. Preserve dispatch behavior

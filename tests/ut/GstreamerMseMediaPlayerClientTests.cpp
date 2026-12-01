@@ -87,7 +87,7 @@ bool validateMediaPipelineMetricMessage(const GstStructure *structure)
         return false;
     }
 
-    const std::array<const char *, 3> requiredFields = {"metric", "observation-kind", "source_id"};
+    const std::array<const char *, 3> requiredFields = {"metric", "observation-kind", "source-id"};
     const std::array<GType, 3> requiredTypes = {G_TYPE_UINT, G_TYPE_UINT, G_TYPE_UINT};
 
     for (size_t i = 0; i < requiredFields.size(); ++i)
@@ -132,7 +132,7 @@ bool validateMediaPipelineMetricMessage(const GstStructure *structure)
         return false;
     }
 
-    const guint sourceId = g_value_get_uint(gst_structure_get_value(structure, "source_id"));
+    const guint sourceId = g_value_get_uint(gst_structure_get_value(structure, "source-id"));
     if (sourceId == 0)
     {
         return false;
@@ -595,7 +595,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostMetricEventAsApplicationMes
     EXPECT_FALSE(gst_structure_has_field(messageStructure, "session_id"));
     EXPECT_EQ(g_value_get_uint(gst_structure_get_value(messageStructure, "metric")),
               static_cast<guint>(firebolt::rialto::MetricType::AUDIO_DECODE_ERROR));
-    EXPECT_EQ(g_value_get_uint(gst_structure_get_value(messageStructure, "source_id")), kSourceId);
+    EXPECT_EQ(g_value_get_uint(gst_structure_get_value(messageStructure, "source-id")), kSourceId);
     EXPECT_EQ(g_value_get_int64(gst_structure_get_value(messageStructure, "pts-ns")), 1234567890);
     EXPECT_EQ(g_value_get_uint(gst_structure_get_value(messageStructure, "observation-kind")), kPhase);
     EXPECT_EQ(g_value_get_uint64(gst_structure_get_value(messageStructure, "count")), 7u);
@@ -767,7 +767,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
             ++receivedMessages;
             const auto count = g_value_get_uint64(gst_structure_get_value(structure, "count"));
             EXPECT_TRUE(receivedCounts.insert(count).second);
-            EXPECT_EQ(g_value_get_uint(gst_structure_get_value(structure, "source_id")), sourceId);
+            EXPECT_EQ(g_value_get_uint(gst_structure_get_value(structure, "source-id")), sourceId);
             EXPECT_EQ(g_value_get_uint(gst_structure_get_value(structure, "metric")), 2u);
             EXPECT_EQ(g_value_get_int64(gst_structure_get_value(structure, "pts-ns")),
                       1000 + static_cast<int64_t>(count));
@@ -1356,7 +1356,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureApplic
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldValidateMediaPipelineMetricMessageStructure)
 {
     GstStructure *messageStructure{gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 1u,
-                                                     "observation-kind", G_TYPE_UINT, 1u, "source_id", G_TYPE_UINT, 7u,
+                                                     "observation-kind", G_TYPE_UINT, 1u, "source-id", G_TYPE_UINT, 7u,
                                                      "session_id", G_TYPE_UINT, 11u, "pts-ns", G_TYPE_INT64,
                                                      gint64{1234567890}, nullptr)};
 
@@ -1375,7 +1375,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectOccurrenceMetricWithDurat
 {
     GstStructure *messageStructure{
         gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 1u, "observation-kind", G_TYPE_UINT, 1u,
-                          "source_id", G_TYPE_UINT, 7u, "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns",
+                          "source-id", G_TYPE_UINT, 7u, "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns",
                           G_TYPE_UINT64, guint64{1500}, "count", G_TYPE_UINT64, guint64{7}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1395,7 +1395,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectMalformedMediaPipelineMet
     gst_structure_free(messageStructure);
 
     GstStructure *invalidName{gst_structure_new("not-media-pipeline-metric", "metric", G_TYPE_UINT, 1u,
-                                                "observation-kind", G_TYPE_UINT, 0u, "source_id", G_TYPE_UINT, 7u,
+                                                "observation-kind", G_TYPE_UINT, 0u, "source-id", G_TYPE_UINT, 7u,
                                                 "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns", G_TYPE_UINT64,
                                                 guint64{1500}, "count", G_TYPE_UINT64, guint64{7}, nullptr)};
 
@@ -1408,7 +1408,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectInvalidMetricTypeValues)
 {
     GstStructure *messageStructure{
         gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 8u, "observation-kind", G_TYPE_UINT, 1u,
-                          "source_id", G_TYPE_UINT, 7u, "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns",
+                          "source-id", G_TYPE_UINT, 7u, "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns",
                           G_TYPE_UINT64, guint64{1500}, "count", G_TYPE_UINT64, guint64{7}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1421,7 +1421,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectInvalidObservationKindVal
 {
     GstStructure *messageStructure{
         gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 1u, "observation-kind", G_TYPE_UINT, 4u,
-                          "source_id", G_TYPE_UINT, 7u, "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns",
+                          "source-id", G_TYPE_UINT, 7u, "pts-ns", G_TYPE_INT64, gint64{1234567890}, "duration-ns",
                           G_TYPE_UINT64, guint64{1500}, "count", G_TYPE_UINT64, guint64{7}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1436,7 +1436,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectOccurrenceMetricWithEpiso
                                                      static_cast<guint>(firebolt::rialto::MetricType::VIDEO_FRAME_DROP),
                                                      "observation-kind", G_TYPE_UINT,
                                                      static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_STARTED),
-                                                     "source_id", G_TYPE_UINT, 7u, nullptr)};
+                                                     "source-id", G_TYPE_UINT, 7u, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
     EXPECT_FALSE(validateMediaPipelineMetricMessage(messageStructure));
@@ -1448,7 +1448,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectEpisodeStartedWithCountOr
     GstStructure *messageStructure{
         gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT,
                           static_cast<guint>(firebolt::rialto::MetricType::AUDIO_GAP), "observation-kind", G_TYPE_UINT,
-                          static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_STARTED), "source_id", G_TYPE_UINT,
+                          static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_STARTED), "source-id", G_TYPE_UINT,
                           7u, "count", G_TYPE_UINT64, guint64{2}, "duration-ns", G_TYPE_UINT64, guint64{1500}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1461,7 +1461,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectEpisodeResolvedWithoutDur
     GstStructure *messageStructure{
         gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT,
                           static_cast<guint>(firebolt::rialto::MetricType::AUDIO_GAP), "observation-kind", G_TYPE_UINT,
-                          static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_RESOLVED), "source_id", G_TYPE_UINT,
+                          static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_RESOLVED), "source-id", G_TYPE_UINT,
                           7u, "count", G_TYPE_UINT64, guint64{2}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1472,7 +1472,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectEpisodeResolvedWithoutDur
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectMetricMessageWithZeroSourceId)
 {
     GstStructure *messageStructure{gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 1u,
-                                                     "observation-kind", G_TYPE_UINT, 1u, "source_id", G_TYPE_UINT, 0u,
+                                                     "observation-kind", G_TYPE_UINT, 1u, "source-id", G_TYPE_UINT, 0u,
                                                      nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1483,7 +1483,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectMetricMessageWithZeroSour
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectMetricMessageWithInvalidOptionalFieldType)
 {
     GstStructure *messageStructure{gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 1u,
-                                                     "observation-kind", G_TYPE_UINT, 1u, "source_id", G_TYPE_UINT, 7u,
+                                                     "observation-kind", G_TYPE_UINT, 1u, "source-id", G_TYPE_UINT, 7u,
                                                      "count", G_TYPE_INT64, gint64{7}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1494,7 +1494,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectMetricMessageWithInvalidO
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectMetricMessageWithInvalidSessionIdType)
 {
     GstStructure *messageStructure{gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, 1u,
-                                                     "observation-kind", G_TYPE_UINT, 1u, "source_id", G_TYPE_UINT, 7u,
+                                                     "observation-kind", G_TYPE_UINT, 1u, "source-id", G_TYPE_UINT, 7u,
                                                      "session_id", G_TYPE_INT64, gint64{11}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1508,7 +1508,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectBufferUnderflowEpisodeRes
                                                      static_cast<guint>(firebolt::rialto::MetricType::BUFFER_UNDERFLOW),
                                                      "observation-kind", G_TYPE_UINT,
                                                      static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_RESOLVED),
-                                                     "source_id", G_TYPE_UINT, 7u, "duration-ns", G_TYPE_UINT64,
+                                                     "source-id", G_TYPE_UINT, 7u, "duration-ns", G_TYPE_UINT64,
                                                      guint64{1500}, "count", G_TYPE_UINT64, guint64{1}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
@@ -1521,7 +1521,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectRepeatEpisodeResolvedWith
     GstStructure *messageStructure{
         gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT,
                           static_cast<guint>(firebolt::rialto::MetricType::VIDEO_FRAME_REPEAT), "observation-kind",
-                          G_TYPE_UINT, static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_RESOLVED), "source_id",
+                          G_TYPE_UINT, static_cast<guint>(firebolt::rialto::MetricPhase::EPISODE_RESOLVED), "source-id",
                           G_TYPE_UINT, 7u, "duration-ns", G_TYPE_UINT64, guint64{1500}, nullptr)};
 
     ASSERT_NE(messageStructure, nullptr);
