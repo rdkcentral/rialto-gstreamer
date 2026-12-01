@@ -41,6 +41,7 @@
 #include "IPullModePlaybackDelegate.h"
 #include "MediaCommon.h"
 #include "MediaPlayerClientBackendInterface.h"
+#include "OutputProtectionMode.h"
 #include "RialtoGStreamerMSEBaseSink.h"
 
 #define DEFAULT_MAX_VIDEO_WIDTH 3840
@@ -101,6 +102,7 @@ private:
     int64_t m_position = 0;
     bool m_isFlushing = false;
     ClientState m_state = ClientState::READY;
+    OutputProtectionMode m_outputProtectionMode = OutputProtectionMode::LEGACY;
 };
 
 class HaveDataMessage : public Message
@@ -283,6 +285,12 @@ public:
     bool getDuration(int64_t &duration);
     bool setImmediateOutput(int32_t sourceId, bool immediateOutput);
     bool setReportDecodeErrors(int32_t sourceId, bool reportDecodeErrors);
+    /**
+     * @brief Selects how output protection loss is reported for the source. Opts in to Rialto output protection
+     *        reporting for NOTIFY/ERROR; falls back to LEGACY if the server does not support it.
+     * @retval the mode in effect.
+     */
+    OutputProtectionMode setOutputProtectionMode(int32_t sourceId, OutputProtectionMode mode);
     bool getImmediateOutput(int32_t sourceId, bool &immediateOutput);
     bool getQueuedFrames(int32_t sourceId, uint32_t &queuedFrames);
     bool getStats(int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames);

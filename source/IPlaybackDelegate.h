@@ -62,6 +62,7 @@ public:
         VideoPts,
         ReportDecodeErrors,
         QueuedFrames,
+        OutputProtectionMode,
 
         // PullModeSubtitlePlaybackDelegate Properties
         TextTrackIdentifier,

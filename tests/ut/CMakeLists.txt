@@ -97,6 +97,7 @@ add_gtests (
         MessageQueueTests.cpp
         RialtoGstTest.cpp
         TimerTests.cpp
+        OutputProtectionModeTests.cpp
         WebAudioClientBackendTests.cpp
         LogToGstHandlerTests.cpp
         GStreamerMSEUtilsTests.cpp

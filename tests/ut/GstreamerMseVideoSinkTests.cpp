@@ -188,6 +188,94 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldSetQueuedReportDecodeErrors)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldKeepLegacyOutputProtectionForAampPipeline)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = gst_pipeline_new("AAMPGstPlayerPipeline");
+    g_object_set(videoSink, "single-path-stream", true, nullptr);
+    g_object_set(videoSink, "streams-number", 1, nullptr);
+    gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
+
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createDefaultMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(_, _)).Times(0);
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldOptInToOutputProtectionForAampPipelineWhenModeIsSet)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = gst_pipeline_new("AAMPGstPlayerPipeline");
+    g_object_set(videoSink, "single-path-stream", true, nullptr);
+    g_object_set(videoSink, "streams-number", 1, nullptr);
+    gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
+    g_object_set(videoSink, "output-protection-mode", "notify", nullptr);
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createDefaultMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldOptInToOutputProtectionForGenericPipeline)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = gst_pipeline_new("netflix-pipeline");
+    g_object_set(videoSink, "single-path-stream", true, nullptr);
+    g_object_set(videoSink, "streams-number", 1, nullptr);
+    gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
+
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createDefaultMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldUseOutputProtectionEnvironmentOverride)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = gst_pipeline_new("netflix-pipeline");
+    g_object_set(videoSink, "single-path-stream", true, nullptr);
+    g_object_set(videoSink, "streams-number", 1, nullptr);
+    gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
+    setenv("RIALTO_OUTPUT_PROTECTION_MODE", "legacy", 1);
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createDefaultMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(_, _)).Times(0);
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+    unsetenv("RIALTO_OUTPUT_PROTECTION_MODE");
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldSetReportDecodeErrorsProperty)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();

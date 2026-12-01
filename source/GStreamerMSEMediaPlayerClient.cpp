@@ -44,6 +44,8 @@ const char *toString(const firebolt::rialto::PlaybackError &error)
         return "DECRYPTION";
     case firebolt::rialto::PlaybackError::OUTPUT_PROTECTION:
         return "OUTPUT_PROTECTION";
+    case firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED:
+        return "OUTPUT_RESTRICTED";
     case firebolt::rialto::PlaybackError::UNKNOWN:
         return "UNKNOWN";
     }
@@ -217,6 +219,39 @@ bool GStreamerMSEMediaPlayerClient::setReportDecodeErrors(int32_t sourceId, bool
     m_backendQueue->callInEventLoop([&]()
                                     { status = m_clientBackend->setReportDecodeErrors(sourceId, reportDecodeErrors); });
     return status;
+}
+
+OutputProtectionMode GStreamerMSEMediaPlayerClient::setOutputProtectionMode(int32_t sourceId, OutputProtectionMode mode)
+{
+    OutputProtectionMode result{OutputProtectionMode::LEGACY};
+    if (!m_clientBackend)
+    {
+        return result;
+    }
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt == m_attachedSources.end())
+            {
+                return;
+            }
+            const bool kWasReporting{OutputProtectionMode::LEGACY != sourceIt->second.m_outputProtectionMode};
+            const bool kReport{OutputProtectionMode::LEGACY != mode};
+            if (kReport && !m_clientBackend->setReportOutputProtection(sourceId, true))
+            {
+                GST_WARNING_OBJECT(sourceIt->second.m_rialtoSink,
+                                   "Output protection reporting not supported by Rialto server, using legacy mode");
+                mode = OutputProtectionMode::LEGACY;
+            }
+            else if (!kReport && kWasReporting)
+            {
+                m_clientBackend->setReportOutputProtection(sourceId, false);
+            }
+            sourceIt->second.m_outputProtectionMode = mode;
+            result = mode;
+        });
+    return result;
 }
 
 bool GStreamerMSEMediaPlayerClient::getImmediateOutput(int32_t sourceId, bool &immediateOutput)
@@ -1132,9 +1167,42 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                 return;
             }
 
+            const OutputProtectionMode kMode{sourceIt->second.m_outputProtectionMode};
+            auto postOutputProtectionState = [&](const char *state)
+            {
+                GstStructure *structure = gst_structure_new("rialto-output-protection", "state", G_TYPE_STRING, state,
+                                                            "media-type", G_TYPE_STRING,
+                                                            toString(sourceIt->second.getType()), nullptr);
+                return gst_element_post_message(GST_ELEMENT_CAST(sourceIt->second.m_rialtoSink),
+                                                gst_message_new_element(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink),
+                                                                        structure));
+            };
+
+            if (firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED == error)
+            {
+                GST_WARNING("Output protection restricted on %s sink, mode: %s", toString(sourceIt->second.getType()),
+                            toString(kMode));
+                if (OutputProtectionMode::ERROR == kMode)
+                {
+                    sourceIt->second.m_delegate->handleError("Output protection (HDCP) restricted, protected frames "
+                                                             "are dropped",
+                                                             GST_STREAM_ERROR_DECRYPT);
+                    result = true;
+                }
+                else if (OutputProtectionMode::NOTIFY == kMode)
+                {
+                    result = postOutputProtectionState("restricted");
+                }
+                return;
+            }
+
             // OUTPUT_PROTECTION is handled separately by posting an application message (not a pipeline error)
             if (firebolt::rialto::PlaybackError::OUTPUT_PROTECTION == error)
             {
+                if (OutputProtectionMode::LEGACY != kMode)
+                {
+                    postOutputProtectionState("restored");
+                }
                 GST_WARNING("HDCP output protection failure, posting HDCPProtectionFailure application message");
                 GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
                                                           "HDCP Output Protection Error", "error", G_TYPE_STRING,

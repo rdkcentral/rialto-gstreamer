@@ -385,6 +385,7 @@ int32_t RialtoGstTest::videoSourceWillBeAttached(const firebolt::rialto::IMediaP
                 source->setId(kSourceId);
                 return true;
             }));
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(kSourceId, true)).WillRepeatedly(Return(true));
     return kSourceId;
 }
 
@@ -413,6 +414,7 @@ int32_t RialtoGstTest::dolbyVisionSourceWillBeAttached(
                 source->setId(kSourceId);
                 return true;
             }));
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(kSourceId, true)).WillRepeatedly(Return(true));
     return kSourceId;
 }
 
