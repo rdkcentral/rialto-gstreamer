@@ -515,6 +515,7 @@ PullModeVideoPlaybackDelegate::createMediaSource(GstCaps *caps) const
 }
 void PullModeVideoPlaybackDelegate::applyOutputProtectionMode(const std::shared_ptr<GStreamerMSEMediaPlayerClient> &client)
 {
+    std::unique_lock applyLock{m_outputProtectionApplyMutex};
     std::string property;
     {
         std::unique_lock lock{m_propertyMutex};
