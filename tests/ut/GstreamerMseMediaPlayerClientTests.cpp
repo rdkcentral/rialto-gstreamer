@@ -359,13 +359,16 @@ public:
         EXPECT_EQ(m_sut->getClientState(), ClientState::PLAYING);
     }
 
-    StrictMock<MessageQueueMock> &bufferPullerWillBeCreated()
+    StrictMock<MessageQueueMock> &bufferPullerWillBeCreated(bool expectStop = true)
     {
         std::unique_ptr<StrictMock<MessageQueueMock>> bufferPullerMessageQueue{
             std::make_unique<StrictMock<MessageQueueMock>>()};
         StrictMock<MessageQueueMock> &result{*bufferPullerMessageQueue};
         EXPECT_CALL(*bufferPullerMessageQueue, start());
-        EXPECT_CALL(*bufferPullerMessageQueue, stop());
+        if (expectStop)
+        {
+            EXPECT_CALL(*bufferPullerMessageQueue, stop());
+        }
         EXPECT_CALL(*m_messageQueueFactoryMock, createMessageQueue())
             .WillOnce(Return(ByMove(std::move(bufferPullerMessageQueue))));
         return result;
@@ -823,7 +826,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldHandleMetricForRemovedSource)
     rialto_mse_base_sink_initialise_delegate(audioSink, m_delegateMock);
 
     EXPECT_CALL(*m_delegateMock, changeState(_)).Times(testing::AnyNumber()).WillRepeatedly(Return(GST_STATE_CHANGE_SUCCESS));
-    bufferPullerWillBeCreated();
+    bufferPullerWillBeCreated(false);
     const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
 
     // Queue a metric and process it only after source removal.
