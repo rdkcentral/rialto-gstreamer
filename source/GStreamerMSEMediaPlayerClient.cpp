@@ -846,12 +846,6 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
                 GST_WARNING("Remove source %d failed", sourceId);
             }
 
-            const auto sourceIt = m_attachedSources.find(sourceId);
-            if (sourceIt != m_attachedSources.end())
-            {
-                sourceIt->second.m_bufferPuller->stop();
-            }
-
             m_attachedSources.erase(sourceId);
             m_flushAndDataSynchronizer.removeSource(sourceId);
         });
