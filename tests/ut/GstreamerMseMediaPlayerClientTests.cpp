@@ -429,6 +429,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyNeedMediaDataWithNoSample
     EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true));
     EXPECT_CALL(*m_delegateMock, getFrontSample()).WillOnce(Invoke([]() { return GstRefSample{}; }));
     EXPECT_CALL(*m_delegateMock, isEos()).WillOnce(Return(false));
+    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_)).WillOnce(Return(false));
     EXPECT_CALL(bufferPullerMsgQueueMock, postMessage(_))
         .WillOnce(Invoke(
             [](const auto &msg)
@@ -440,6 +441,49 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyNeedMediaDataWithNoSample
                 haveData(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, kNeedDataRequestId))
         .WillOnce(Return(true));
     m_sut->notifyNeedMediaData(kSourceId, kFrameCount, kNeedDataRequestId, kShmInfo);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDeferNeedMediaDataUntilSampleArrivesWhenDelegateDefers)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    auto &bufferPullerMsgQueueMock{bufferPullerWillBeCreated()};
+    const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+
+    expectCallInEventLoop();
+    expectPostMessage();
+    std::function<void()> resumePull;
+    EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true)).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, getFrontSample())
+        .WillOnce(Invoke([]() { return GstRefSample{}; }))
+        .WillOnce(Invoke([]() { return GstRefSample{}; }));
+    EXPECT_CALL(*m_delegateMock, isEos()).WillOnce(Return(false)).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_))
+        .WillOnce(Invoke(
+            [&](std::function<void()> &&callback)
+            {
+                resumePull = std::move(callback);
+                return true;
+            }));
+    EXPECT_CALL(bufferPullerMsgQueueMock, postMessage(_))
+        .Times(2)
+        .WillRepeatedly(Invoke(
+            [](const auto &msg)
+            {
+                msg->handle();
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(_, _)).Times(0);
+    m_sut->notifyNeedMediaData(kSourceId, kFrameCount, kNeedDataRequestId, kShmInfo);
+    ASSERT_TRUE(resumePull);
+    testing::Mock::VerifyAndClearExpectations(m_mediaPlayerClientBackendMock.get());
+
+    // A sample (here EOS) arrives: the deferred request is pulled again and answered
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(firebolt::rialto::MediaSourceStatus::EOS, kNeedDataRequestId))
+        .WillOnce(Return(true));
+    resumePull();
 
     gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
     gst_object_unref(audioSink);
@@ -507,6 +551,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyNeedMediaDataWithEmptySam
     EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true));
     EXPECT_CALL(*m_delegateMock, getFrontSample()).WillOnce(Invoke([&]() { return GstRefSample{}; }));
     EXPECT_CALL(*m_delegateMock, isEos()).WillOnce(Return(false));
+    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_)).WillOnce(Return(false));
 
     expectCallInEventLoop();
     expectPostMessage();

@@ -1230,6 +1230,7 @@ PullBufferMessage::PullBufferMessage(int sourceId, size_t frameCount, unsigned i
 void PullBufferMessage::handle()
 {
     bool isEos = false;
+    bool noSampleAvailable{false};
     bool isNoSpace{false};
     unsigned int addedSegments = 0;
 
@@ -1251,6 +1252,7 @@ void PullBufferMessage::handle()
             {
                 // it's not a critical issue. It might be caused by receiving too many need data requests.
                 GST_INFO_OBJECT(m_rialtoSink, "Could not get a sample");
+                noSampleAvailable = true;
             }
             break;
         }
@@ -1290,6 +1292,11 @@ void PullBufferMessage::handle()
         addedSegments++;
     }
 
+    if (0 == addedSegments && noSampleAvailable && deferIfNoSamples())
+    {
+        return;
+    }
+
     firebolt::rialto::MediaSourceStatus status = firebolt::rialto::MediaSourceStatus::OK;
     if (isEos)
     {
@@ -1310,6 +1317,21 @@ void PullBufferMessage::handle()
 
     m_player->m_backendQueue->postMessage(
         std::make_shared<HaveDataMessage>(status, m_sourceId, m_needDataRequestId, m_player));
+}
+
+bool PullBufferMessage::deferIfNoSamples()
+{
+    // For immediate output sources answer the request as soon as a sample arrives, instead of replying
+    // NO_AVAILABLE_SAMPLES and waiting for the server's retry timer.
+    return m_delegate->deferPullUntilSampleAvailable(
+        [sourceId = m_sourceId, frameCount = m_frameCount, needDataRequestId = m_needDataRequestId,
+         rialtoSink = m_rialtoSink, bufferParser = m_bufferParser, &pullerQueue = m_pullerQueue, player = m_player,
+         delegate = m_delegate]()
+        {
+            pullerQueue.postMessage(std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId,
+                                                                        rialtoSink, bufferParser, pullerQueue, player,
+                                                                        delegate));
+        });
 }
 
 NeedDataMessage::NeedDataMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId,

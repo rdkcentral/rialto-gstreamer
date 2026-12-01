@@ -20,6 +20,8 @@
 
 #include "PullModePlaybackDelegate.h"
 
+#include <atomic>
+
 class PullModeVideoPlaybackDelegate : public PullModePlaybackDelegate
 {
 public:
@@ -31,6 +33,9 @@ public:
     void getProperty(const Property &type, GValue *value) override;
     void setProperty(const Property &type, const GValue *value) override;
     void handleQos(uint64_t processed, uint64_t dropped) const override;
+
+protected:
+    bool isImmediateOutputEnabled() const override { return m_immediateOutput; }
 
 private:
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
@@ -46,7 +51,7 @@ private:
     std::string m_videoRectangle{"0,0,1920,1080"};
     bool m_rectangleSettingQueued{false};
     // immediate output & decode error reporting properties
-    bool m_immediateOutput{false};
+    std::atomic<bool> m_immediateOutput{false};
     bool m_immediateOutputQueued{false};
     bool m_reportDecodeErrors{false};
     bool m_reportDecodeErrorsQueued{false};

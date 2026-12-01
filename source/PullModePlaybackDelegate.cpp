@@ -99,6 +99,7 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
+    m_deferredPull = nullptr;
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
     {
@@ -282,6 +283,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_READY:
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_deferredPull = nullptr;
+    }
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -667,12 +672,21 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     }
     case GST_EVENT_EOS:
     {
-        std::lock_guard<std::mutex> lock(m_sinkMutex);
-        m_isEos = true;
-        std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-        if (client)
+        std::function<void()> deferredPull;
         {
-            client->getFlushAndDataSynchronizer().notifyDataReceived(m_sourceId);
+            std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_isEos = true;
+            deferredPull = std::move(m_deferredPull);
+            m_deferredPull = nullptr;
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                client->getFlushAndDataSynchronizer().notifyDataReceived(m_sourceId);
+            }
+        }
+        if (deferredPull)
+        {
+            deferredPull();
         }
         break;
     }
@@ -890,6 +904,7 @@ void PullModePlaybackDelegate::flushServer(bool resetTime)
         std::unique_lock<std::mutex> lock(m_sinkMutex);
         m_isServerFlushOngoing = true;
         m_isTimeResetOngoing = true;
+        m_deferredPull = nullptr;
     }
     client->flush(m_sourceId, resetTime);
 }
@@ -917,8 +932,13 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     }
 
     GstSample *sample = gst_sample_new(buffer, m_caps, &m_lastSegment, nullptr);
+    std::function<void()> deferredPull;
     if (sample)
+    {
         m_samples.push(sample);
+        deferredPull = std::move(m_deferredPull);
+        m_deferredPull = nullptr;
+    }
     else
         GST_ERROR_OBJECT(m_sink, "Failed to create a sample");
 
@@ -931,6 +951,13 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     setLastBuffer(buffer);
 
     gst_buffer_unref(buffer);
+
+    lock.unlock();
+    if (deferredPull)
+    {
+        GST_LOG_OBJECT(m_sink, "Resuming deferred pull request");
+        deferredPull();
+    }
 
     return GST_FLOW_OK;
 }
@@ -977,6 +1004,22 @@ bool PullModePlaybackDelegate::isReadyToSendData() const
 {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
     return m_isEos || m_segmentSet;
+}
+
+bool PullModePlaybackDelegate::deferPullUntilSampleAvailable(std::function<void()> &&resumePull)
+{
+    if (!isImmediateOutputEnabled())
+    {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    if (!m_samples.empty() || m_isEos || m_isSinkFlushOngoing || m_isServerFlushOngoing || !m_segmentSet)
+    {
+        return false;
+    }
+    GST_LOG_OBJECT(m_sink, "No samples available - deferring pull request until a sample arrives");
+    m_deferredPull = std::move(resumePull);
+    return true;
 }
 
 void PullModePlaybackDelegate::lostState()

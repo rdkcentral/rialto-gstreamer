@@ -64,8 +64,10 @@ public:
     bool isEos() const override;
     void lostState() override;
     bool isReadyToSendData() const override;
+    bool deferPullUntilSampleAvailable(std::function<void()> &&resumePull) override;
 
 protected:
+    virtual bool isImmediateOutputEnabled() const { return false; }
     bool attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth = 0, const uint32_t maxVideoHeight = 0);
 
 private:
@@ -99,6 +101,7 @@ protected:
     mutable std::mutex m_sinkMutex{};
 
     std::condition_variable m_needDataCondVariable{};
+    std::function<void()> m_deferredPull{};
 
     MediaPlayerManager m_mediaPlayerManager{};
     std::unique_ptr<firebolt::rialto::client::ControlBackendInterface> m_rialtoControlClient{};

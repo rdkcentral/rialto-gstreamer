@@ -126,6 +126,8 @@ public:
     void handle() override;
 
 private:
+    bool deferIfNoSamples();
+
     int m_sourceId;
     size_t m_frameCount;
     unsigned int m_needDataRequestId;

@@ -20,6 +20,8 @@
 
 #include "IPlaybackDelegate.h"
 
+#include <functional>
+
 class IPullModePlaybackDelegate : public IPlaybackDelegate
 {
 public:
@@ -38,4 +40,13 @@ public:
     virtual bool isEos() const = 0;
     virtual void lostState() = 0;
     virtual bool isReadyToSendData() const = 0;
+
+    /**
+     * @brief Defers a pull request until a sample (or EOS) is available, for immediate output (low latency) sources.
+     *
+     * @param[in] resumePull : Called once, outside the sink lock, when a sample or EOS arrives.
+     *
+     * @retval true if the pull was deferred, false if the caller should answer the request now.
+     */
+    virtual bool deferPullUntilSampleAvailable(std::function<void()> &&resumePull) = 0;
 };
