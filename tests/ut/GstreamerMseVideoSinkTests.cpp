@@ -276,6 +276,31 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldUseOutputProtectionEnvironmentOverride)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldApplyOutputProtectionModeSetAfterSourceAttached)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = gst_pipeline_new("AAMPGstPlayerPipeline");
+    g_object_set(videoSink, "single-path-stream", true, nullptr);
+    g_object_set(videoSink, "streams-number", 1, nullptr);
+    gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(videoSink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
+    g_object_set(videoSink, "output-protection-mode", "error", nullptr);
+
+    EXPECT_CALL(m_mediaPipelineMock, setReportOutputProtection(kSourceId, false)).WillOnce(Return(true));
+    g_object_set(videoSink, "output-protection-mode", "legacy", nullptr);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldSetReportDecodeErrorsProperty)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();
