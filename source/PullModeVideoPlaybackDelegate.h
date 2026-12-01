@@ -41,8 +41,6 @@ private:
     uint32_t m_maxHeight{0};
     bool m_stepOnPrerollEnabled{false};
 
-    // Serializes resolving and applying output-protection-mode so a stale snapshot cannot override a newer value
-    std::mutex m_outputProtectionApplyMutex{};
     std::mutex m_propertyMutex{};
     // START of variables locked by propertyMutex
     // rectangle properties
@@ -58,5 +56,7 @@ private:
     bool m_videoMute{false};
     bool m_videoMuteQueued{false};
     std::string m_outputProtectionMode{"auto"};
+    // Incremented per apply so the client can reject a stale output-protection-mode snapshot
+    uint64_t m_outputProtectionGeneration{0};
     // END of variables locked by propertyMutex
 };

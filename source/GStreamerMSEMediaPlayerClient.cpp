@@ -221,7 +221,8 @@ bool GStreamerMSEMediaPlayerClient::setReportDecodeErrors(int32_t sourceId, bool
     return status;
 }
 
-OutputProtectionMode GStreamerMSEMediaPlayerClient::setOutputProtectionMode(int32_t sourceId, OutputProtectionMode mode)
+OutputProtectionMode GStreamerMSEMediaPlayerClient::setOutputProtectionMode(int32_t sourceId, OutputProtectionMode mode,
+                                                                            uint64_t generation)
 {
     OutputProtectionMode result{OutputProtectionMode::LEGACY};
     if (!m_clientBackend)
@@ -236,6 +237,13 @@ OutputProtectionMode GStreamerMSEMediaPlayerClient::setOutputProtectionMode(int3
             {
                 return;
             }
+            if (generation < sourceIt->second.m_outputProtectionGeneration)
+            {
+                GST_INFO_OBJECT(sourceIt->second.m_rialtoSink, "Ignoring stale output protection mode update");
+                result = sourceIt->second.m_outputProtectionMode;
+                return;
+            }
+            sourceIt->second.m_outputProtectionGeneration = generation;
             const bool kWasReporting{OutputProtectionMode::LEGACY != sourceIt->second.m_outputProtectionMode};
             const bool kReport{OutputProtectionMode::LEGACY != mode};
             if (kReport && !m_clientBackend->setReportOutputProtection(sourceId, true))

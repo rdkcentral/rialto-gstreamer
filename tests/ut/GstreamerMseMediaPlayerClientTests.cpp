@@ -805,6 +805,21 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldOptInToOutputProtectionReportin
     gst_object_unref(videoSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreStaleOutputProtectionModeUpdate)
+{
+    RialtoMSEBaseSink *videoSink = createSinkWithMockedDelegate();
+    bufferPullerWillBeCreated();
+    const int32_t kSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
+    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::ERROR, 2), OutputProtectionMode::ERROR);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(_, _)).Times(0);
+    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::LEGACY, 1), OutputProtectionMode::ERROR);
+
+    gst_object_unref(videoSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFallBackToLegacyWhenServerDoesNotSupportOutputProtection)
 {
     RialtoMSEBaseSink *videoSink = createSinkWithMockedDelegate();

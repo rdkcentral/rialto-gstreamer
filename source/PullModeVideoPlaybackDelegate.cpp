@@ -515,11 +515,12 @@ PullModeVideoPlaybackDelegate::createMediaSource(GstCaps *caps) const
 }
 void PullModeVideoPlaybackDelegate::applyOutputProtectionMode(const std::shared_ptr<GStreamerMSEMediaPlayerClient> &client)
 {
-    std::unique_lock applyLock{m_outputProtectionApplyMutex};
     std::string property;
+    uint64_t generation{0};
     {
         std::unique_lock lock{m_propertyMutex};
         property = m_outputProtectionMode;
+        generation = ++m_outputProtectionGeneration;
     }
     std::string topLevelName;
     GstObject *top = GST_OBJECT(gst_object_ref(m_sink));
@@ -540,5 +541,5 @@ void PullModeVideoPlaybackDelegate::applyOutputProtectionMode(const std::shared_
         resolveOutputProtectionMode(property, std::getenv(kOutputProtectionModeEnv), topLevelName)};
     GST_INFO_OBJECT(m_sink, "Output protection mode: %s (property: %s, pipeline: %s)", toString(kMode),
                     property.c_str(), topLevelName.c_str());
-    client->setOutputProtectionMode(m_sourceId, kMode);
+    client->setOutputProtectionMode(m_sourceId, kMode, generation);
 }

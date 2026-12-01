@@ -103,6 +103,7 @@ private:
     bool m_isFlushing = false;
     ClientState m_state = ClientState::READY;
     OutputProtectionMode m_outputProtectionMode = OutputProtectionMode::LEGACY;
+    uint64_t m_outputProtectionGeneration = 0;
 };
 
 class HaveDataMessage : public Message
@@ -290,7 +291,7 @@ public:
      *        reporting for NOTIFY/ERROR; falls back to LEGACY if the server does not support it.
      * @retval the mode in effect.
      */
-    OutputProtectionMode setOutputProtectionMode(int32_t sourceId, OutputProtectionMode mode);
+    OutputProtectionMode setOutputProtectionMode(int32_t sourceId, OutputProtectionMode mode, uint64_t generation = 0);
     bool getImmediateOutput(int32_t sourceId, bool &immediateOutput);
     bool getQueuedFrames(int32_t sourceId, uint32_t &queuedFrames);
     bool getStats(int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames);
