@@ -757,6 +757,39 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyUnknownPlaybackError)
     gst_object_unref(audioSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotEscalateSubtitlePlaybackErrorsToDelegate)
+{
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t kSourceId{attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE)};
+
+    expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, handleError(_, _)).Times(0);
+    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::DECRYPTION);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepEscalatingAudioVideoPlaybackErrors)
+{
+    RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
+
+    EXPECT_CALL(*m_delegateMock, changeState(_)).WillOnce(Return(GST_STATE_CHANGE_SUCCESS));
+    bufferPullerWillBeCreated();
+    const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+
+    expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, handleError(_, 0));
+    EXPECT_CALL(*m_delegateMock, handleError(_, GST_STREAM_ERROR_DECRYPT));
+    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::DECRYPTION);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureApplicationMessage)
 {
     RialtoMSEBaseSink *audioSink = createAudioSink();
