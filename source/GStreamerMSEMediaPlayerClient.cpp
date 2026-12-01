@@ -412,7 +412,7 @@ void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const
 
     GstStructure *metricStructure = gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, metricType,
                                                       "observation-kind", G_TYPE_UINT, static_cast<guint>(event.phase),
-                                                      "source_id", G_TYPE_UINT, sourceId, nullptr);
+                                                      "source-id", G_TYPE_UINT, static_cast<guint>(sourceId), nullptr);
 
     if (!metricStructure)
     {
