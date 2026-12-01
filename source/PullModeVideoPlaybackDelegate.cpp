@@ -20,8 +20,6 @@
 #include "GStreamerEMEUtils.h"
 #include "GStreamerMSEUtils.h"
 #include "GstreamerCatLog.h"
-#include "OutputProtectionMode.h"
-#include <cstdlib>
 
 #define GST_CAT_DEFAULT rialtoGStreamerCat
 
@@ -132,8 +130,6 @@ gboolean PullModeVideoPlaybackDelegate::handleEvent(GstPad *pad, GstObject *pare
                     m_videoMuteQueued = false;
                     client->setMute(m_videoMute, m_sourceId);
                 }
-                lock.unlock();
-                applyOutputProtectionMode(client);
             }
         }
         else
@@ -350,18 +346,6 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         }
         break;
     }
-    case Property::OutputProtectionMode:
-    {
-        const gchar *mode = g_value_get_string(value);
-        std::unique_lock lock{m_propertyMutex};
-        m_outputProtectionMode = mode ? mode : kOutputProtectionModeAuto;
-        lock.unlock();
-        if (client && m_sourceAttached)
-        {
-            applyOutputProtectionMode(client);
-        }
-        break;
-    }
     case Property::ImmediateOutput:
     {
         bool immediateOutput = (g_value_get_boolean(value) != FALSE);
@@ -512,34 +496,4 @@ PullModeVideoPlaybackDelegate::createMediaSource(GstCaps *caps) const
     }
 
     return nullptr;
-}
-void PullModeVideoPlaybackDelegate::applyOutputProtectionMode(const std::shared_ptr<GStreamerMSEMediaPlayerClient> &client)
-{
-    std::string property;
-    uint64_t generation{0};
-    {
-        std::unique_lock lock{m_propertyMutex};
-        property = m_outputProtectionMode;
-        generation = ++m_outputProtectionGeneration;
-    }
-    std::string topLevelName;
-    GstObject *top = GST_OBJECT(gst_object_ref(m_sink));
-    while (GstObject *parent = gst_object_get_parent(top))
-    {
-        gst_object_unref(top);
-        top = parent;
-    }
-    gchar *name = gst_object_get_name(top);
-    if (name)
-    {
-        topLevelName = name;
-        g_free(name);
-    }
-    gst_object_unref(top);
-
-    const OutputProtectionMode kMode{
-        resolveOutputProtectionMode(property, std::getenv(kOutputProtectionModeEnv), topLevelName)};
-    GST_INFO_OBJECT(m_sink, "Output protection mode: %s (property: %s, pipeline: %s)", toString(kMode),
-                    property.c_str(), topLevelName.c_str());
-    client->setOutputProtectionMode(m_sourceId, kMode, generation);
 }

@@ -470,6 +470,33 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetStreamsNumberProperty)
     gst_object_unref(audioSink);
 }
 
+TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetReportOutputProtectionProperty)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+
+    gboolean value{TRUE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_FALSE(value);
+
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_TRUE(value);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldReturnDefaultReportOutputProtectionPropertyWithoutDelegate)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+
+    gboolean value{TRUE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_FALSE(value);
+
+    gst_object_unref(audioSink);
+}
+
 TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetHasDrmProperty)
 {
     RialtoMSEBaseSink *audioSink = createAudioSink();

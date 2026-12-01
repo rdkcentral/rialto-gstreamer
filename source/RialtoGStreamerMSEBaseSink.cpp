@@ -49,6 +49,7 @@ enum
     PROP_STATS,
     PROP_LAST_SAMPLE,
     PROP_ENABLE_LAST_SAMPLE,
+    PROP_REPORT_OUTPUT_PROTECTION,
     PROP_LAST
 };
 
@@ -227,6 +228,12 @@ static void rialto_mse_base_sink_get_property(GObject *object, guint propId, GVa
         rialto_mse_base_sink_handle_get_property(RIALTO_MSE_BASE_SINK(object), IPlaybackDelegate::Property::LastSample,
                                                  value);
         break;
+    case PROP_REPORT_OUTPUT_PROTECTION:
+        // Set default value if it can't be acquired
+        g_value_set_boolean(value, FALSE);
+        rialto_mse_base_sink_handle_get_property(RIALTO_MSE_BASE_SINK(object),
+                                                 IPlaybackDelegate::Property::ReportOutputProtection, value);
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID(object, propId, pspec);
         break;
@@ -252,6 +259,10 @@ static void rialto_mse_base_sink_set_property(GObject *object, guint propId, con
     case PROP_ENABLE_LAST_SAMPLE:
         rialto_mse_base_sink_handle_set_property(RIALTO_MSE_BASE_SINK(object),
                                                  IPlaybackDelegate::Property::EnableLastSample, value);
+        break;
+    case PROP_REPORT_OUTPUT_PROTECTION:
+        rialto_mse_base_sink_handle_set_property(RIALTO_MSE_BASE_SINK(object),
+                                                 IPlaybackDelegate::Property::ReportOutputProtection, value);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID(object, propId, pspec);
@@ -354,6 +365,12 @@ static void rialto_mse_base_sink_class_init(RialtoMSEBaseSinkClass *klass)
                                     g_param_spec_boolean("enable-last-sample", "Enable Last Buffer",
                                                          "Enable the last-sample property", FALSE,
                                                          GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
+
+    g_object_class_install_property(gobjectClass, PROP_REPORT_OUTPUT_PROTECTION,
+                                    g_param_spec_boolean("report-output-protection", "Report output protection",
+                                                         "Report output protection (HDCP) loss to the application as "
+                                                         "a decrypt error",
+                                                         FALSE, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
 
     g_object_class_install_property(gobjectClass, PROP_LAST_SAMPLE,
                                     g_param_spec_boxed("last-sample", "Last Sample",

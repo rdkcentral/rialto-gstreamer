@@ -97,11 +97,6 @@ public:
         return m_mediaPlayerBackend->setReportDecodeErrors(sourceId, reportDecodeErrors);
     }
 
-    bool setReportOutputProtection(int32_t sourceId, bool reportOutputProtection) override
-    {
-        return m_mediaPlayerBackend->setReportOutputProtection(sourceId, reportOutputProtection);
-    }
-
     bool getImmediateOutput(int32_t sourceId, bool &immediateOutput) override
     {
         return m_mediaPlayerBackend->getImmediateOutput(sourceId, immediateOutput);

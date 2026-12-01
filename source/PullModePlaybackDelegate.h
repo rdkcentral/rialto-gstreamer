@@ -106,6 +106,7 @@ protected:
     bool m_isSinglePathStream{false};
     int32_t m_numOfStreams{1};
     std::atomic<bool> m_hasDrm{true};
+    std::atomic<bool> m_reportOutputProtection{false};
     std::atomic<bool> m_isAsync{false};
     bool m_enableLastSample{false};
     GstBuffer *m_lastBuffer{nullptr};

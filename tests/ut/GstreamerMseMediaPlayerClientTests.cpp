@@ -382,16 +382,25 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldReceiveFailureMessage)
     gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyVideoData)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreVideoDataNotAvailable)
 {
-    constexpr bool kHasData{true};
+    constexpr bool kHasData{false};
+    EXPECT_CALL(m_messageQueueMock, postMessage(_)).Times(0);
     m_sut->notifyVideoData(kHasData);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyAudioData)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreAudioDataNotAvailable)
 {
-    constexpr bool kHasData{true};
+    constexpr bool kHasData{false};
+    EXPECT_CALL(m_messageQueueMock, postMessage(_)).Times(0);
     m_sut->notifyAudioData(kHasData);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFailToHandleOutputRestrictionClearedWhenSourceIsNotKnown)
+{
+    expectCallInEventLoop();
+    expectPostMessage();
+    m_sut->notifyVideoData(true);
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFailToNotifyNeedMediaDataWhenSourceIsIsNotKnown)
@@ -790,109 +799,88 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureApplic
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldOptInToOutputProtectionReporting)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotReportOutputRestrictedWhenPropertyIsFalse)
 {
-    RialtoMSEBaseSink *videoSink = createSinkWithMockedDelegate();
+    RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
+
+    EXPECT_CALL(*m_delegateMock, changeState(_)).WillOnce(Return(GST_STATE_CHANGE_SUCCESS));
     bufferPullerWillBeCreated();
-    const int32_t kSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
-
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
-    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::ERROR), OutputProtectionMode::ERROR);
-
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, false)).WillOnce(Return(true));
-    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::LEGACY), OutputProtectionMode::LEGACY);
-
-    gst_object_unref(videoSink);
-}
-
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreStaleOutputProtectionModeUpdate)
-{
-    RialtoMSEBaseSink *videoSink = createSinkWithMockedDelegate();
-    bufferPullerWillBeCreated();
-    const int32_t kSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
-
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
-    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::ERROR, 2), OutputProtectionMode::ERROR);
-
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(_, _)).Times(0);
-    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::LEGACY, 1), OutputProtectionMode::ERROR);
-
-    gst_object_unref(videoSink);
-}
-
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFallBackToLegacyWhenServerDoesNotSupportOutputProtection)
-{
-    RialtoMSEBaseSink *videoSink = createSinkWithMockedDelegate();
-    bufferPullerWillBeCreated();
-    const int32_t kSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
-
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(false));
-    EXPECT_EQ(m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::NOTIFY), OutputProtectionMode::LEGACY);
+    const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
 
     expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, getProperty(IPlaybackDelegate::Property::ReportOutputProtection, _));
     EXPECT_CALL(*m_delegateMock, handleError(_, _)).Times(0);
     m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED);
 
-    gst_object_unref(videoSink);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotSetOutputProtectionModeForUnknownSource)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldReportOutputRestrictedAsDecryptErrorWhenPropertyIsTrue)
 {
-    expectCallInEventLoop();
-    EXPECT_EQ(m_sut->setOutputProtectionMode(kUnknownSourceId, OutputProtectionMode::ERROR),
-              OutputProtectionMode::LEGACY);
-}
+    RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostDecryptErrorOnOutputRestrictedInErrorMode)
-{
-    RialtoMSEBaseSink *videoSink = createSinkWithMockedDelegate();
+    EXPECT_CALL(*m_delegateMock, changeState(_)).WillOnce(Return(GST_STATE_CHANGE_SUCCESS));
     bufferPullerWillBeCreated();
-    const int32_t kSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
-    m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::ERROR);
+    const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
 
     expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, getProperty(IPlaybackDelegate::Property::ReportOutputProtection, _))
+        .WillOnce(Invoke([](const IPlaybackDelegate::Property &, GValue *value) { g_value_set_boolean(value, TRUE); }));
     EXPECT_CALL(*m_delegateMock, handleError(_, GST_STREAM_ERROR_DECRYPT));
     m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED);
 
-    gst_object_unref(videoSink);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostOutputProtectionElementMessagesInNotifyMode)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureOnAudioDataAvailable)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    GstElement *pipeline = createPipelineWithSink(audioSink);
+    rialto_mse_base_sink_initialise_delegate(audioSink, m_delegateMock);
+
+    EXPECT_CALL(*m_delegateMock, changeState(_)).Times(testing::AnyNumber()).WillRepeatedly(Return(GST_STATE_CHANGE_SUCCESS));
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+
+    expectPostMessage();
+    m_sut->notifyAudioData(true);
+
+    GstMessage *receivedMessage{getMessage(pipeline, GST_MESSAGE_APPLICATION)};
+    ASSERT_NE(receivedMessage, nullptr);
+    const GstStructure *messageStructure = gst_message_get_structure(receivedMessage);
+    ASSERT_NE(messageStructure, nullptr);
+    EXPECT_STREQ(gst_structure_get_name(messageStructure), "HDCPProtectionFailure");
+    EXPECT_STREQ(gst_structure_get_string(messageStructure, "message"), "HDCP Output Protection Error");
+    EXPECT_STREQ(gst_structure_get_string(messageStructure, "error"), "OUTPUT_PROTECTION");
+
+    gst_message_unref(receivedMessage);
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureOnVideoDataAvailable)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();
     GstElement *pipeline = createPipelineWithSink(videoSink);
     rialto_mse_base_sink_initialise_delegate(videoSink, m_delegateMock);
+
     EXPECT_CALL(*m_delegateMock, changeState(_)).Times(testing::AnyNumber()).WillRepeatedly(Return(GST_STATE_CHANGE_SUCCESS));
     bufferPullerWillBeCreated();
-    const int32_t kSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setReportOutputProtection(kSourceId, true)).WillOnce(Return(true));
-    m_sut->setOutputProtectionMode(kSourceId, OutputProtectionMode::NOTIFY);
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
 
     expectPostMessage();
-    EXPECT_CALL(*m_delegateMock, handleError(_, _)).Times(0);
-    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED);
+    m_sut->notifyVideoData(true);
 
-    GstMessage *restricted{getMessage(pipeline, GST_MESSAGE_ELEMENT)};
-    ASSERT_NE(restricted, nullptr);
-    const GstStructure *restrictedStructure = gst_message_get_structure(restricted);
-    EXPECT_STREQ(gst_structure_get_name(restrictedStructure), "rialto-output-protection");
-    EXPECT_STREQ(gst_structure_get_string(restrictedStructure, "state"), "restricted");
-    EXPECT_STREQ(gst_structure_get_string(restrictedStructure, "media-type"), "VIDEO");
-    gst_message_unref(restricted);
+    GstMessage *receivedMessage{getMessage(pipeline, GST_MESSAGE_APPLICATION)};
+    ASSERT_NE(receivedMessage, nullptr);
+    const GstStructure *messageStructure = gst_message_get_structure(receivedMessage);
+    ASSERT_NE(messageStructure, nullptr);
+    EXPECT_STREQ(gst_structure_get_name(messageStructure), "HDCPProtectionFailure");
+    EXPECT_EQ(GST_MESSAGE_SRC(receivedMessage), GST_OBJECT_CAST(videoSink));
 
-    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_PROTECTION);
-
-    GstMessage *restored{getMessage(pipeline, GST_MESSAGE_ELEMENT)};
-    ASSERT_NE(restored, nullptr);
-    EXPECT_STREQ(gst_structure_get_string(gst_message_get_structure(restored), "state"), "restored");
-    gst_message_unref(restored);
-
-    GstMessage *hdcp{getMessage(pipeline, GST_MESSAGE_APPLICATION)};
-    ASSERT_NE(hdcp, nullptr);
-    EXPECT_STREQ(gst_structure_get_name(gst_message_get_structure(hdcp)), "HDCPProtectionFailure");
-    gst_message_unref(hdcp);
-
+    gst_message_unref(receivedMessage);
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(pipeline);
 }

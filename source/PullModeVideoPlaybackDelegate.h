@@ -34,7 +34,6 @@ public:
 
 private:
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
-    void applyOutputProtectionMode(const std::shared_ptr<GStreamerMSEMediaPlayerClient> &client);
 
 private:
     uint32_t m_maxWidth{0};
@@ -55,8 +54,5 @@ private:
     bool m_syncmodeStreamingQueued{false};
     bool m_videoMute{false};
     bool m_videoMuteQueued{false};
-    std::string m_outputProtectionMode{"auto"};
-    // Incremented per apply so the client can reject a stale output-protection-mode snapshot
-    uint64_t m_outputProtectionGeneration{0};
     // END of variables locked by propertyMutex
 };

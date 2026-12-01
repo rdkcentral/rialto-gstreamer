@@ -367,6 +367,11 @@ void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *v
         m_hasDrm = g_value_get_boolean(value) != FALSE;
         break;
     }
+    case Property::ReportOutputProtection:
+    {
+        m_reportOutputProtection = g_value_get_boolean(value) != FALSE;
+        break;
+    }
     case Property::EnableLastSample:
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
@@ -408,6 +413,11 @@ void PullModePlaybackDelegate::getProperty(const Property &type, GValue *value)
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         g_value_set_boolean(value, m_hasDrm ? TRUE : FALSE);
+        break;
+    }
+    case Property::ReportOutputProtection:
+    {
+        g_value_set_boolean(value, m_reportOutputProtection ? TRUE : FALSE);
         break;
     }
     case Property::Stats:

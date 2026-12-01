@@ -36,6 +36,7 @@ public:
         Stats,
         EnableLastSample,
         LastSample,
+        ReportOutputProtection,
 
         // PullModeAudioPlaybackDelegate Properties
         Volume,
@@ -62,7 +63,6 @@ public:
         VideoPts,
         ReportDecodeErrors,
         QueuedFrames,
-        OutputProtectionMode,
 
         // PullModeSubtitlePlaybackDelegate Properties
         TextTrackIdentifier,
