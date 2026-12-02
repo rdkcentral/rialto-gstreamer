@@ -100,6 +100,7 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
+    m_parkedPull = {};
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
     {
@@ -739,6 +740,7 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
+        wakePullUnlocked();
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
         if (client)
         {
@@ -988,7 +990,10 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
 
     GstSample *sample = gst_sample_new(buffer, m_caps, &m_lastSegment, nullptr);
     if (sample)
+    {
         m_samples.push(sample);
+        wakePullUnlocked();
+    }
     else
         GST_ERROR_OBJECT(m_sink, "Failed to create a sample");
 
@@ -1003,6 +1008,42 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     gst_buffer_unref(buffer);
 
     return GST_FLOW_OK;
+}
+
+bool PullModePlaybackDelegate::parkIfEmpty(std::function<void()> wake)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    // A newer request for this source supersedes any parked request.
+    m_parkedPull = {};
+    if (!m_parkImmediateOutput || !m_segmentSet || m_isEos || !m_samples.empty() || m_isServerFlushOngoing ||
+        m_isSinkFlushOngoing)
+        return false;
+    m_parkedPull = std::move(wake);
+    return true;
+}
+
+void PullModePlaybackDelegate::cancelParkedPull()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_parkedPull = {};
+}
+
+void PullModePlaybackDelegate::setParkImmediateOutput(bool immediateOutput)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_parkImmediateOutput = immediateOutput;
+    if (!immediateOutput)
+        wakePullUnlocked();
+}
+
+void PullModePlaybackDelegate::wakePullUnlocked()
+{
+    if (m_parkedPull)
+    {
+        auto wake = std::move(m_parkedPull);
+        m_parkedPull = {};
+        wake(); // Only posts to the puller. Never waits for it under the sink mutex.
+    }
 }
 
 GstRefSample PullModePlaybackDelegate::getFrontSample() const

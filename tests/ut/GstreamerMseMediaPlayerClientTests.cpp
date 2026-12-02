@@ -21,11 +21,13 @@
 #include "MediaSourceMock.h"
 #include "MessageQueueMock.h"
 #include "PullModePlaybackDelegateMock.h"
+#include "PullModeVideoPlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGstTest.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <optional>
 
 #include <algorithm>
 #include <array>
@@ -279,7 +281,8 @@ public:
                 }));
     }
 
-    int32_t attachSource(RialtoMSEBaseSink *sink, const firebolt::rialto::MediaSourceType &type)
+    int32_t attachSource(RialtoMSEBaseSink *sink, const firebolt::rialto::MediaSourceType &type,
+                         const std::shared_ptr<IPullModePlaybackDelegate> &delegate = nullptr)
     {
         static int32_t id{0};
         std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
@@ -289,8 +292,9 @@ public:
         EXPECT_CALL(mediaSourceMock, getType()).WillRepeatedly(Return(type));
         expectCallInEventLoop();
         EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(true));
-        EXPECT_CALL(*m_delegateMock, setSourceId(id));
-        EXPECT_TRUE(m_sut->attachSource(mediaSource, sink, m_delegateMock));
+        if (!delegate)
+            EXPECT_CALL(*m_delegateMock, setSourceId(id));
+        EXPECT_TRUE(m_sut->attachSource(mediaSource, sink, delegate ? delegate : m_delegateMock));
         return id++;
     }
 
@@ -2897,4 +2901,148 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFailToGetDurationIfNoClientBack
 
     int64_t duration{-1};
     EXPECT_FALSE(m_sut->getDuration(duration));
+}
+
+namespace
+{
+class ImmediateTestDelegate : public PullModeVideoPlaybackDelegate
+{
+public:
+    explicit ImmediateTestDelegate(GstElement *sink) : PullModeVideoPlaybackDelegate(sink)
+    {
+        m_segmentSet = true;
+        setImmediateOutput(true);
+        m_caps = gst_caps_new_empty_simple("video/x-h264");
+    }
+
+    void setImmediateOutput(bool immediateOutput)
+    {
+        GValue value = G_VALUE_INIT;
+        g_value_init(&value, G_TYPE_BOOLEAN);
+        g_value_set_boolean(&value, immediateOutput);
+        setProperty(Property::ImmediateOutput, &value);
+        g_value_unset(&value);
+    }
+};
+} // namespace
+
+class ParkedPullTests : public GstreamerMseMediaPlayerClientTests
+{
+protected:
+    void SetUp() override
+    {
+        const char *previousSetting = g_getenv("RIALTO_VIDEO_PARK");
+        if (previousSetting)
+            m_previousSetting = previousSetting;
+        g_setenv("RIALTO_VIDEO_PARK", "1", TRUE);
+        m_sink = gst_element_factory_make("rialtomsevideosink", nullptr);
+        m_delegate = std::make_shared<ImmediateTestDelegate>(m_sink);
+        // A source removed through removeSource destroys its queue directly.
+        auto queue = std::make_unique<StrictMock<MessageQueueMock>>();
+        m_puller = queue.get();
+        EXPECT_CALL(*m_puller, start());
+        EXPECT_CALL(*m_messageQueueFactoryMock, createMessageQueue()).WillOnce(Return(ByMove(std::move(queue))));
+        m_id = attachSource(RIALTO_MSE_BASE_SINK(m_sink), firebolt::rialto::MediaSourceType::VIDEO, m_delegate);
+        expectPostMessage();
+    }
+
+    void remove()
+    {
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(m_id)).WillOnce(Return(true));
+        m_sut->removeSource(m_id);
+        m_id = -1;
+    }
+
+    void TearDown() override
+    {
+        if (m_id >= 0)
+            remove();
+        gst_object_unref(m_sink);
+        if (m_previousSetting)
+            g_setenv("RIALTO_VIDEO_PARK", m_previousSetting->c_str(), TRUE);
+        else
+            g_unsetenv("RIALTO_VIDEO_PARK");
+    }
+
+    void request(unsigned int id) { m_sut->notifyNeedMediaData(m_id, 1, id, nullptr); }
+    void arrive() { ASSERT_EQ(GST_FLOW_OK, m_delegate->handleBuffer(gst_buffer_new_allocate(nullptr, 1, nullptr))); }
+
+    GstElement *m_sink{};
+    std::shared_ptr<ImmediateTestDelegate> m_delegate;
+    MessageQueueMock *m_puller{};
+    int m_id{-1};
+    std::optional<std::string> m_previousSetting;
+};
+
+TEST_F(ParkedPullTests, CancelBeforeArrivalLeavesSampleQueued)
+{
+    request(10);
+    EXPECT_CALL(m_messageQueueMock, scheduleInEventLoop(_))
+        .WillOnce(Invoke(
+            [](const auto &callback)
+            {
+                callback();
+                return true;
+            }));
+    m_sut->notifyCancelNeedMediaData(m_id);
+    arrive();
+    EXPECT_TRUE(m_delegate->getFrontSample());
+}
+
+TEST_F(ParkedPullTests, RemovingSourceDisarmsParkedRequest)
+{
+    request(10);
+    remove();
+    arrive();
+}
+
+TEST_F(ParkedPullTests, FlushStartDisarmsParkedRequest)
+{
+    request(10);
+    m_delegate->handleEvent(nullptr, nullptr, gst_event_new_flush_start());
+    EXPECT_EQ(GST_FLOW_FLUSHING, m_delegate->handleBuffer(gst_buffer_new()));
+}
+
+TEST_F(ParkedPullTests, ReplacementRequestWakesOnceAndInvalidatedShmWritePreservesSample)
+{
+    request(10);
+    request(11);
+    std::shared_ptr<Message> posted;
+    EXPECT_CALL(*m_puller, postMessage(_)).WillOnce(DoAll(testing::SaveArg<0>(&posted), Return(true)));
+    arrive();
+    arrive();
+    ASSERT_TRUE(posted);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, addSegment(11, _))
+        .WillOnce(Return(firebolt::rialto::AddSegmentStatus::ERROR));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, 11))
+        .WillOnce(Return(true));
+    posted->handle();
+    m_delegate->popSample();
+    EXPECT_TRUE(m_delegate->getFrontSample());
+}
+
+TEST_F(ParkedPullTests, EosWakesParkedRequestWithoutAFrame)
+{
+    request(10);
+    std::shared_ptr<Message> posted;
+    EXPECT_CALL(*m_puller, postMessage(_)).WillOnce(DoAll(testing::SaveArg<0>(&posted), Return(true)));
+    m_delegate->handleEvent(nullptr, nullptr, gst_event_new_eos());
+    ASSERT_TRUE(posted);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(firebolt::rialto::MediaSourceStatus::EOS, 10))
+        .WillOnce(Return(true));
+    posted->handle();
+}
+
+TEST_F(ParkedPullTests, DisablingImmediateOutputWakesParkedRequestOnce)
+{
+    request(10);
+    std::shared_ptr<Message> posted;
+    EXPECT_CALL(*m_puller, postMessage(_)).WillOnce(DoAll(testing::SaveArg<0>(&posted), Return(true)));
+    m_delegate->setImmediateOutput(false);
+    ASSERT_TRUE(posted);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock,
+                haveData(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, 10))
+        .WillOnce(Return(true));
+    posted->handle();
+    arrive();
 }
