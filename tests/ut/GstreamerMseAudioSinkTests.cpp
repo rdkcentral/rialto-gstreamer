@@ -1357,6 +1357,21 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldSetAsyncProperty)
     gst_object_unref(textContext.m_pipeline);
 }
 
+TEST_F(GstreamerMseAudioSinkTests, ShouldSetAndGetMetricSubscriptionPropertyBeforeAttach)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+
+    constexpr guint kFlags{static_cast<guint>((1U << 0) | (1U << 6))};
+    g_object_set(audioSink, "metric-subscription", kFlags, nullptr);
+
+    guint flags{0};
+    g_object_get(audioSink, "metric-subscription", &flags, nullptr);
+    EXPECT_EQ(flags, kFlags);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
 TEST_F(GstreamerMseAudioSinkTests, ShouldFailToSetWebAudioPropertyWhenSinkIsAboveNullState)
 {
     TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
