@@ -664,6 +664,112 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldApplyAudioFadeWhenClientIsAvailable)
     gst_object_unref(textContext.m_pipeline);
 }
 
+TEST_F(GstreamerMseAudioSinkTests, ShouldApplyZeroDurationAudioFadeAsMinimalFadeWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "50,0,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepEaseTypeForZeroDurationAudioFadeWhenServerPlaying)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_IN_CUBIC))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,I", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendImmediateAndTimedAudioFadesThroughFadePathWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    testing::InSequence seq;
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.9, 500, firebolt::rialto::EaseType::EASE_LINEAR)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,L", nullptr);
+    g_object_set(textContext.m_sink, "audio-fade", "90,500,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldApplyPartialAudioFadeStringAsMinimalFadeWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, kDefaultEaseType)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "50", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepZeroDurationAudioFadeBeforeServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kDefaultVolumeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "50,0,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepZeroDurationForQueuedAudioFade)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    GstElement *pipeline = createPipelineWithSink(audioSink);
+
+    g_object_set(audioSink, "audio-fade", "50,0,L", nullptr);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kDefaultVolumeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+
+    setNullState(pipeline, kUnknownSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepVolumePropertyImmediateWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.8, kDefaultVolumeDuration, kDefaultEaseType)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "volume", 0.8, nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepNonZeroAudioFadeDurationWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(1.0, 1, firebolt::rialto::EaseType::EASE_OUT_CUBIC)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "100,1,O", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
 TEST_F(GstreamerMseAudioSinkTests, ShouldReturnDefaultBufferingLimitWhenPipelineIsBelowPausedState)
 {
     RialtoMSEBaseSink *audioSink = createAudioSink();

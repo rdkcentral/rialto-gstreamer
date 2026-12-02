@@ -808,6 +808,27 @@ void GStreamerMSEMediaPlayerClient::setVolume(double targetVolume, uint32_t volu
         });
 }
 
+void GStreamerMSEMediaPlayerClient::setAudioFade(double targetVolume, uint32_t fadeDuration,
+                                                 firebolt::rialto::EaseType easeType)
+{
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            uint32_t duration{fadeDuration};
+            const bool kIsServerPrerolled{m_serverPlaybackState == firebolt::rialto::PlaybackState::PAUSED ||
+                                          m_serverPlaybackState == firebolt::rialto::PlaybackState::PLAYING ||
+                                          m_serverPlaybackState == firebolt::rialto::PlaybackState::END_OF_STREAM};
+            if (0 == duration && kIsServerPrerolled)
+            {
+                GST_INFO("Applying 0 ms audio fade as %u ms fade", kMinAudioFadeDuration);
+                duration = kMinAudioFadeDuration;
+            }
+            m_clientBackend->setVolume(targetVolume, duration, easeType);
+            std::unique_lock lock{m_playbackInfoMutex};
+            m_playbackInfo.volume = targetVolume;
+        });
+}
+
 bool GStreamerMSEMediaPlayerClient::getVolume(double &volume)
 {
     bool success{false};

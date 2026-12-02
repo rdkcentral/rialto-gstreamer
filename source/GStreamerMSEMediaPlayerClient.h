@@ -322,6 +322,12 @@ public:
     void destroyClientBackend();
     bool renderFrame();
     void setVolume(double targetVolume, uint32_t volumeDuration, firebolt::rialto::EaseType easeType);
+    /**
+     * @brief Applies an audio-fade request. Once the server pipeline has prerolled, a 0 ms fade is sent as a
+     *        kMinAudioFadeDuration fade, so the server applies it through the same fade path as timed fades
+     *        instead of the pipeline volume.
+     */
+    void setAudioFade(double targetVolume, uint32_t fadeDuration, firebolt::rialto::EaseType easeType);
     bool getVolume(double &volume);
     bool getCachedVolume(double &volume);
     void setMute(bool mute, int32_t sourceId);
