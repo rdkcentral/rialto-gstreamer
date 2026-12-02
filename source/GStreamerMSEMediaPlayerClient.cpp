@@ -45,8 +45,6 @@ const char *toString(const firebolt::rialto::PlaybackError &error)
         return "DECRYPTION";
     case firebolt::rialto::PlaybackError::OUTPUT_PROTECTION:
         return "OUTPUT_PROTECTION";
-    case firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED:
-        return "OUTPUT_RESTRICTED";
     case firebolt::rialto::PlaybackError::UNKNOWN:
         return "UNKNOWN";
     }
@@ -74,7 +72,7 @@ bool postHdcpProtectionFailure(RialtoMSEBaseSink *rialtoSink)
     std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)> sinkRef{static_cast<RialtoMSEBaseSink *>(
                                                                                 gst_object_ref(rialtoSink)),
                                                                             &gst_object_unref};
-    // Same message as posted on PlaybackError::OUTPUT_PROTECTION, so existing applications (AAMP) are unaffected
+    // Same message (name and fields) as posted before, so existing applications (AAMP) are unaffected
     GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
                                               "HDCP Output Protection Error", "error", G_TYPE_STRING,
                                               toString(firebolt::rialto::PlaybackError::OUTPUT_PROTECTION), nullptr);
@@ -1180,7 +1178,9 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                 return;
             }
 
-            if (firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED == error)
+            // OUTPUT_PROTECTION is sent once when output protection (HDCP) is lost. Restore is reported separately
+            // (notifyVideoData / notifyAudioData), where the HDCPProtectionFailure application message is posted.
+            if (firebolt::rialto::PlaybackError::OUTPUT_PROTECTION == error)
             {
                 if (!isOutputProtectionReported(sourceIt->second.m_delegate))
                 {
@@ -1197,12 +1197,6 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                                                          "dropped",
                                                          GST_STREAM_ERROR_DECRYPT);
                 result = true;
-            }
-            // OUTPUT_PROTECTION is sent by older Rialto servers on recovery; handled by posting an application message
-            else if (firebolt::rialto::PlaybackError::OUTPUT_PROTECTION == error)
-            {
-                GST_WARNING("HDCP output protection failure, posting HDCPProtectionFailure application message");
-                result = postHdcpProtectionFailure(sourceIt->second.m_rialtoSink);
             }
             else
             {
