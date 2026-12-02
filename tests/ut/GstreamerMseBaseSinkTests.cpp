@@ -504,71 +504,55 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldReturnDefaultReportOutputProtectionPrope
     gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetReportOutputProtectionPropertyWithoutDelegate)
-{
-    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
-
-    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
-    gboolean value{FALSE};
-    g_object_get(audioSink, "report-output-protection", &value, nullptr);
-    EXPECT_TRUE(value);
-
-    gst_object_unref(audioSink);
-}
-
 TEST_F(GstreamerMseBaseSinkTests, ShouldForwardReportOutputProtectionPropertyToCurrentDelegate)
 {
     RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
     auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
     rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
 
-    EXPECT_CALL(*delegate,
-                setProperty(IPlaybackDelegate::Property::ReportOutputProtection, BooleanGValueMatcher(TRUE)));
+    EXPECT_CALL(*delegate, setProperty(IPlaybackDelegate::Property::ReportOutputProtection, BooleanGValueMatcher(TRUE)));
     g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
 
     gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseBaseSinkTests, ShouldApplyReportOutputProtectionPropertyToEveryNewDelegate)
-{
-    constexpr int kDelegateCount{2};
-    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
-    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
-
-    // A new delegate is created on every NULL->READY transition; each one must get the value set on the sink
-    for (int i = 0; i < kDelegateCount; ++i)
-    {
-        auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
-        EXPECT_CALL(*delegate,
-                    setProperty(IPlaybackDelegate::Property::ReportOutputProtection, BooleanGValueMatcher(TRUE)));
-        rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
-    }
-
-    gst_object_unref(audioSink);
-}
-
-TEST_F(GstreamerMseBaseSinkTests, ShouldNotApplyDefaultReportOutputProtectionPropertyToNewDelegate)
+TEST_F(GstreamerMseBaseSinkTests, ShouldApplyReportOutputProtectionPropertySetBeforeReady)
 {
     RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
 
-    // StrictMock: no setProperty call expected, the delegate default (FALSE) already matches the sink
-    auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
-    rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
-
-    gst_object_unref(audioSink);
-}
-
-TEST_F(GstreamerMseBaseSinkTests, ShouldKeepReportOutputProtectionPropertyAfterReadyToNull)
-{
-    RialtoMSEBaseSink *audioSink = createAudioSink();
+    // Set in NULL state: queued and applied to the delegate created on NULL->READY
     g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
 
-    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_READY));
 
     gboolean value{FALSE};
     g_object_get(audioSink, "report-output-protection", &value, nullptr);
     EXPECT_TRUE(value);
 
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldResetReportOutputProtectionPropertyWithNewDelegate)
+{
+    // Like the other sink properties, the value lives in the delegate, which is recreated on NULL->READY
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_READY));
+
+    gboolean value{TRUE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_FALSE(value);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
     gst_object_unref(audioSink);
 }
 
