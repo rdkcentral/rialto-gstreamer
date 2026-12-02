@@ -18,6 +18,7 @@
 
 #include "Matchers.h"
 #include "PlaybinStub.h"
+#include "PullModePlaybackDelegateMock.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGstTest.h"
 
@@ -27,6 +28,7 @@ using testing::Invoke;
 using testing::Return;
 using testing::SaveArg;
 using testing::SetArgReferee;
+using testing::StrictMock;
 
 namespace
 {
@@ -41,6 +43,11 @@ constexpr gint64 kStart{12};
 constexpr gint64 kStop{0};
 constexpr bool kResetTime{true};
 constexpr char kUpstreamStubKey[]{"rialto-ut-upstream-stub"};
+
+MATCHER_P(BooleanGValueMatcher, expected, "")
+{
+    return arg && G_VALUE_HOLDS_BOOLEAN(arg) && (g_value_get_boolean(arg) == expected);
+}
 
 struct UpstreamQueryStub
 {
@@ -493,6 +500,74 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldReturnDefaultReportOutputProtectionPrope
     gboolean value{TRUE};
     g_object_get(audioSink, "report-output-protection", &value, nullptr);
     EXPECT_FALSE(value);
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetReportOutputProtectionPropertyWithoutDelegate)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+    gboolean value{FALSE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_TRUE(value);
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldForwardReportOutputProtectionPropertyToCurrentDelegate)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+    auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
+    rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
+
+    EXPECT_CALL(*delegate,
+                setProperty(IPlaybackDelegate::Property::ReportOutputProtection, BooleanGValueMatcher(TRUE)));
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldApplyReportOutputProtectionPropertyToEveryNewDelegate)
+{
+    constexpr int kDelegateCount{2};
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+
+    // A new delegate is created on every NULL->READY transition; each one must get the value set on the sink
+    for (int i = 0; i < kDelegateCount; ++i)
+    {
+        auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
+        EXPECT_CALL(*delegate,
+                    setProperty(IPlaybackDelegate::Property::ReportOutputProtection, BooleanGValueMatcher(TRUE)));
+        rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
+    }
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldNotApplyDefaultReportOutputProtectionPropertyToNewDelegate)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+
+    // StrictMock: no setProperty call expected, the delegate default (FALSE) already matches the sink
+    auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
+    rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldKeepReportOutputProtectionPropertyAfterReadyToNull)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+
+    gboolean value{FALSE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_TRUE(value);
 
     gst_object_unref(audioSink);
 }

@@ -766,8 +766,10 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyUnknownPlaybackError)
     gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureApplicationMessage)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotPostHdcpProtectionFailureOnOutputProtection)
 {
+    // OUTPUT_PROTECTION is sent when output protection is lost. HDCPProtectionFailure (AAMP retune) is posted only on
+    // restore (notifyVideoData / notifyAudioData), never at loss.
     RialtoMSEBaseSink *audioSink = createAudioSink();
     GstElement *pipeline = createPipelineWithSink(audioSink);
     rialto_mse_base_sink_initialise_delegate(audioSink, m_delegateMock);
@@ -777,29 +779,25 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostHdcpProtectionFailureApplic
     const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
 
     expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, getProperty(IPlaybackDelegate::Property::ReportOutputProtection, _));
+    EXPECT_CALL(*m_delegateMock, handleError(_, _)).Times(0);
     m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_PROTECTION);
 
-    GstMessage *receivedMessage{getMessage(pipeline, GST_MESSAGE_APPLICATION)};
-    ASSERT_NE(receivedMessage, nullptr);
+    GstBus *bus = gst_element_get_bus(pipeline);
+    ASSERT_NE(bus, nullptr);
+    GstMessage *receivedMessage{gst_bus_pop_filtered(bus, GST_MESSAGE_APPLICATION)};
+    EXPECT_EQ(receivedMessage, nullptr);
+    if (receivedMessage)
+    {
+        gst_message_unref(receivedMessage);
+    }
+    gst_object_unref(bus);
 
-    const GstStructure *messageStructure = gst_message_get_structure(receivedMessage);
-    ASSERT_NE(messageStructure, nullptr);
-    EXPECT_STREQ(gst_structure_get_name(messageStructure), "HDCPProtectionFailure");
-
-    const gchar *message = gst_structure_get_string(messageStructure, "message");
-    ASSERT_NE(message, nullptr);
-    EXPECT_STREQ(message, "HDCP Output Protection Error");
-
-    const gchar *error = gst_structure_get_string(messageStructure, "error");
-    ASSERT_NE(error, nullptr);
-    EXPECT_STREQ(error, "OUTPUT_PROTECTION");
-
-    gst_message_unref(receivedMessage);
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotReportOutputRestrictedWhenPropertyIsFalse)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotReportOutputProtectionWhenPropertyIsFalse)
 {
     RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
 
@@ -810,13 +808,13 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotReportOutputRestrictedWhenPr
     expectPostMessage();
     EXPECT_CALL(*m_delegateMock, getProperty(IPlaybackDelegate::Property::ReportOutputProtection, _));
     EXPECT_CALL(*m_delegateMock, handleError(_, _)).Times(0);
-    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED);
+    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_PROTECTION);
 
     gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
     gst_object_unref(audioSink);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldReportOutputRestrictedAsDecryptErrorWhenPropertyIsTrue)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldReportOutputProtectionAsDecryptErrorWhenPropertyIsTrue)
 {
     RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
 
@@ -828,7 +826,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldReportOutputRestrictedAsDecrypt
     EXPECT_CALL(*m_delegateMock, getProperty(IPlaybackDelegate::Property::ReportOutputProtection, _))
         .WillOnce(Invoke([](const IPlaybackDelegate::Property &, GValue *value) { g_value_set_boolean(value, TRUE); }));
     EXPECT_CALL(*m_delegateMock, handleError(_, GST_STREAM_ERROR_DECRYPT));
-    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_RESTRICTED);
+    m_sut->notifyPlaybackError(kSourceId, firebolt::rialto::PlaybackError::OUTPUT_PROTECTION);
 
     gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
     gst_object_unref(audioSink);
