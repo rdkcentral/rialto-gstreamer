@@ -192,14 +192,6 @@ void GStreamerMSEMediaPlayerClient::notifySourceFlushed(int32_t sourceId)
 
 void GStreamerMSEMediaPlayerClient::notifyMetric(const firebolt::rialto::MetricEvent &metric)
 {
-    GST_DEBUG("Metric event received for sourceId=%d type=%u phase=%u presentationTimeStampNs=%s count=%s "
-              "durationNs=%s",
-              metric.sourceId, static_cast<uint32_t>(metric.type), static_cast<uint32_t>(metric.phase),
-              metric.presentationTimeStampNs.has_value() ? std::to_string(metric.presentationTimeStampNs.value()).c_str()
-                                                         : "absent",
-              metric.count.has_value() ? std::to_string(metric.count.value()).c_str() : "absent",
-              metric.durationNs.has_value() ? std::to_string(metric.durationNs.value()).c_str() : "absent");
-
     if (!isValidMetricPhase(metric.phase))
     {
         GST_WARNING("Dropping metric event with invalid observation-kind=%u for sourceId=%d",
@@ -350,8 +342,6 @@ bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, FrameCoun
         firebolt::rialto::VideoFrameCounters{static_cast<uint32_t>(sizeof(firebolt::rialto::VideoFrameCounters)),
                                              renderedFrames, droppedFrames, corruptedFrames};
 
-    GST_DEBUG("Frame counters fetched for sourceId=%d rendered=%" PRIu64 " dropped=%" PRIu64 " corrupted=%" PRIu64,
-              sourceId, renderedFrames, droppedFrames, corruptedFrames);
     return true;
 }
 
@@ -394,16 +384,9 @@ void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const
 
     {
         std::lock_guard<std::mutex> lock{m_metricSubscriptionMutex};
-        if (m_subscribedMetricTypes.empty())
+        if (m_subscribedMetricTypes.empty() ||
+            m_subscribedMetricTypes.find(static_cast<uint32_t>(event.type)) == m_subscribedMetricTypes.end())
         {
-            GST_DEBUG("Metric event for sourceId=%d suppressed because subscription list is empty", sourceId);
-            return;
-        }
-
-        if (m_subscribedMetricTypes.find(static_cast<uint32_t>(event.type)) == m_subscribedMetricTypes.end())
-        {
-            GST_DEBUG("Metric event for sourceId=%d type=%u suppressed by subscription filter", sourceId,
-                      static_cast<uint32_t>(event.type));
             return;
         }
     }
@@ -452,22 +435,11 @@ void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const
         GST_WARNING("Failed to post media-pipeline-metric message for sourceId=%d", sourceId);
         return;
     }
-
-    GST_INFO("Posted media-pipeline-metric message for sourceId=%d metric=%u observation-kind=%u "
-             "observedAtMonotonicNs=%" PRIu64 " observedAtUnixNs=%" PRId64,
-             sourceId, metricType, static_cast<guint>(event.phase), event.observedAtMonotonicNs,
-             static_cast<int64_t>(event.observedAtUnixNs));
 }
 
 void GStreamerMSEMediaPlayerClient::onMetricEvent(int32_t sourceId, const firebolt::rialto::MetricEvent &event)
 {
-    GST_DEBUG("Metric event dispatched for sourceId=%d type=%u phase=%u observedAtMonotonicNs=%" PRIu64
-              " observedAtUnixNs=%" PRId64,
-              sourceId, static_cast<uint32_t>(event.type), static_cast<uint32_t>(event.phase),
-              event.observedAtMonotonicNs, static_cast<int64_t>(event.observedAtUnixNs));
-
     postMetricEventOnBus(sourceId, event);
-    GST_DEBUG("Metric event for sourceId=%d was posted to the app bus", sourceId);
 }
 
 bool GStreamerMSEMediaPlayerClient::createBackend()
