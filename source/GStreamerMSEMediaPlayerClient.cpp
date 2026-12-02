@@ -18,6 +18,7 @@
 
 #include "GStreamerMSEMediaPlayerClient.h"
 #include "Constants.h"
+#include "GStreamerMSEUtils.h"
 #include "GstreamerCatLog.h"
 #include "RialtoGStreamerMSEAudioSink.h"
 #include "RialtoGStreamerMSEBaseSink.h"
@@ -345,13 +346,18 @@ bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, FrameCoun
     return true;
 }
 
-bool GStreamerMSEMediaPlayerClient::setMetricSubscription(const std::vector<firebolt::rialto::MetricType> &types)
+bool GStreamerMSEMediaPlayerClient::setMetricSubscription(guint flags)
 {
     if (!m_clientBackend)
     {
         GST_WARNING("Cannot set metric subscription: client backend is not available");
         return false;
     }
+
+    const std::vector<firebolt::rialto::MetricType> types{get_metric_types_from_flags(flags)};
+
+    // Serialized so that the server and the stored flags always reflect the same request
+    std::lock_guard<std::mutex> setLock{m_metricSubscriptionSetMutex};
 
     bool status{false};
     m_backendQueue->callInEventLoop([&]() { status = m_clientBackend->setMetricSubscription(types); });
@@ -362,15 +368,24 @@ bool GStreamerMSEMediaPlayerClient::setMetricSubscription(const std::vector<fire
         return false;
     }
 
-    std::lock_guard<std::mutex> lock{m_metricSubscriptionMutex};
-    m_subscribedMetricTypes.clear();
-    for (const auto &type : types)
     {
-        m_subscribedMetricTypes.insert(static_cast<uint32_t>(type));
+        std::lock_guard<std::mutex> lock{m_metricSubscriptionMutex};
+        m_subscribedMetricTypes.clear();
+        for (const auto &type : types)
+        {
+            m_subscribedMetricTypes.insert(static_cast<uint32_t>(type));
+        }
     }
+    m_metricSubscriptionFlags = flags;
 
     GST_DEBUG("Metric subscription updated with %zu types", types.size());
     return true;
+}
+
+guint GStreamerMSEMediaPlayerClient::getMetricSubscriptionFlags()
+{
+    std::lock_guard<std::mutex> setLock{m_metricSubscriptionSetMutex};
+    return m_metricSubscriptionFlags;
 }
 
 void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const firebolt::rialto::MetricEvent &event)

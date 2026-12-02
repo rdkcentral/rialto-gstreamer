@@ -300,7 +300,8 @@ public:
     bool getFrameCounters(int32_t sourceId, FrameCounters &out) const;
     void onMetricEvent(int32_t sourceId, const firebolt::rialto::MetricEvent &event);
     void postMetricEventOnBus(int32_t sourceId, const firebolt::rialto::MetricEvent &event);
-    bool setMetricSubscription(const std::vector<firebolt::rialto::MetricType> &types);
+    bool setMetricSubscription(guint flags);
+    guint getMetricSubscriptionFlags();
 
     firebolt::rialto::AddSegmentStatus
     addSegment(unsigned int needDataRequestId,
@@ -374,6 +375,8 @@ private:
     mutable std::map<int32_t, firebolt::rialto::VideoFrameCounters> m_lastCounters;
     std::unordered_set<uint32_t> m_subscribedMetricTypes;
     std::mutex m_metricSubscriptionMutex;
+    std::mutex m_metricSubscriptionSetMutex;
+    guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
     bool m_isStopping = false;
     int32_t m_audioStreams;

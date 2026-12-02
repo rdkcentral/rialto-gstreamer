@@ -74,6 +74,7 @@ constexpr uint32_t kBufferingLimit{12384};
 constexpr bool kUseBuffering{true};
 constexpr uint64_t kStopPosition{234};
 constexpr bool kIsLive{false};
+constexpr guint kAudioGapFlags{1U << 5}; // MetricType::AUDIO_GAP
 
 bool validateMediaPipelineMetricMessage(const GstStructure *structure)
 {
@@ -540,7 +541,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFilterMetricEventsWhenSubscribe
 
     expectCallInEventLoop();
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMetricSubscription(_)).WillOnce(Return(true));
-    EXPECT_TRUE(m_sut->setMetricSubscription({firebolt::rialto::MetricType::AUDIO_GAP}));
+    EXPECT_TRUE(m_sut->setMetricSubscription(kAudioGapFlags));
 
     expectScheduleInEventLoop();
     expectPostMessage();
@@ -1533,13 +1534,28 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFailToSetMetricSubscriptionWhen
 {
     expectCallInEventLoop();
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMetricSubscription(_)).WillOnce(Return(false));
-    EXPECT_FALSE(m_sut->setMetricSubscription({firebolt::rialto::MetricType::AUDIO_GAP}));
+    EXPECT_FALSE(m_sut->setMetricSubscription(kAudioGapFlags));
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFailToSetMetricSubscriptionWhenBackendMissing)
 {
     m_sut->destroyClientBackend();
-    EXPECT_FALSE(m_sut->setMetricSubscription({firebolt::rialto::MetricType::AUDIO_GAP}));
+    EXPECT_FALSE(m_sut->setMetricSubscription(kAudioGapFlags));
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldGetMetricSubscriptionFlagsKeepingLastAcceptedValue)
+{
+    EXPECT_EQ(m_sut->getMetricSubscriptionFlags(), 0U);
+
+    expectCallInEventLoop();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMetricSubscription(_)).WillOnce(Return(true));
+    EXPECT_TRUE(m_sut->setMetricSubscription(kAudioGapFlags));
+    EXPECT_EQ(m_sut->getMetricSubscriptionFlags(), kAudioGapFlags);
+
+    expectCallInEventLoop();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMetricSubscription(_)).WillOnce(Return(false));
+    EXPECT_FALSE(m_sut->setMetricSubscription(0U));
+    EXPECT_EQ(m_sut->getMetricSubscriptionFlags(), kAudioGapFlags);
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldFailToNotifyPlaybackErrorWhenSourceIdIsNotKnown)
