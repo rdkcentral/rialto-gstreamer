@@ -808,6 +808,18 @@ void GStreamerMSEMediaPlayerClient::setVolume(double targetVolume, uint32_t volu
         });
 }
 
+void GStreamerMSEMediaPlayerClient::setAudioFade(double targetVolume, uint32_t fadeDuration,
+                                                 firebolt::rialto::EaseType easeType)
+{
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            m_clientBackend->setAudioFade(targetVolume, fadeDuration, easeType);
+            std::unique_lock lock{m_playbackInfoMutex};
+            m_playbackInfo.volume = targetVolume;
+        });
+}
+
 bool GStreamerMSEMediaPlayerClient::getVolume(double &volume)
 {
     bool success{false};

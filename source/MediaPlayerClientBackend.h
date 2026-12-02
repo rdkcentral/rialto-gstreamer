@@ -119,6 +119,11 @@ public:
         return m_mediaPlayerBackend->setVolume(targetVolume, volumeDuration, easeType);
     }
 
+    bool setAudioFade(double targetVolume, uint32_t fadeDuration, EaseType easeType) override
+    {
+        return m_mediaPlayerBackend->setAudioFade(targetVolume, fadeDuration, easeType);
+    }
+
     bool getVolume(double &currentVolume) override { return m_mediaPlayerBackend->getVolume(currentVolume); }
 
     bool setMute(bool mute, int sourceId) override { return m_mediaPlayerBackend->setMute(sourceId, mute); }

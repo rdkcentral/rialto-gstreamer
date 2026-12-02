@@ -55,6 +55,13 @@ public:
     virtual bool getStats(int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames) = 0;
     virtual bool renderFrame() = 0;
     virtual bool setVolume(double targetVolume, uint32_t volumeDuration, EaseType easeType) = 0;
+    /**
+     * @brief Explicit audio fade. Defaults to setVolume for backends that do not distinguish the two.
+     */
+    virtual bool setAudioFade(double targetVolume, uint32_t fadeDuration, EaseType easeType)
+    {
+        return setVolume(targetVolume, fadeDuration, easeType);
+    }
     virtual bool getVolume(double &currentVolume) = 0;
     virtual bool setMute(bool mute, int sourceId) = 0;
     virtual bool getMute(bool &mute, int sourceId) = 0;

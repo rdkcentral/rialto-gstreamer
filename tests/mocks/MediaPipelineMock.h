@@ -58,6 +58,7 @@ public:
                 (uint32_t needDataRequestId, const std::unique_ptr<MediaSegment> &mediaSegment), (override));
     MOCK_METHOD(bool, renderFrame, (), (override));
     MOCK_METHOD(bool, setVolume, (double targetVolume, uint32_t volumeDuration, EaseType type), (override));
+    MOCK_METHOD(bool, setAudioFade, (double targetVolume, uint32_t volumeDuration, EaseType type), (override));
     MOCK_METHOD(bool, getVolume, (double &currentVolume), (override));
     MOCK_METHOD(bool, setMute, (int32_t sourceId, bool mute), (override));
     MOCK_METHOD(bool, getMute, (int32_t sourceId, bool &mute), (override));
