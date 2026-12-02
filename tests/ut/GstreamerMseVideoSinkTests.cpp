@@ -188,6 +188,67 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldSetQueuedReportDecodeErrors)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldSetQueuedMetricSubscription)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+
+    // VIDEO_FRAME_DROP (bit 0) | AUDIO_GAP (bit 5)
+    g_object_set(videoSink, "metric-subscription", static_cast<guint>((1U << 0) | (1U << 5)), nullptr);
+    EXPECT_CALL(m_mediaPipelineMock,
+                setMetricSubscription(::testing::ElementsAre(firebolt::rialto::MetricType::VIDEO_FRAME_DROP,
+                                                             firebolt::rialto::MetricType::AUDIO_GAP)))
+        .WillOnce(Return(true));
+
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldSetMetricSubscriptionPropertyAfterAttach)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock,
+                setMetricSubscription(::testing::ElementsAre(firebolt::rialto::MetricType::BUFFER_UNDERFLOW)))
+        .WillOnce(Return(true));
+    g_object_set(videoSink, "metric-subscription", static_cast<guint>(1U << 6), nullptr);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldSetAndGetMetricSubscriptionPropertyBeforeAttach)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+
+    constexpr guint kFlags{static_cast<guint>((1U << 0) | (1U << 6))};
+    g_object_set(videoSink, "metric-subscription", kFlags, nullptr);
+
+    guint flags{0};
+    g_object_get(videoSink, "metric-subscription", &flags, nullptr);
+    EXPECT_EQ(flags, kFlags);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldSetReportDecodeErrorsProperty)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();

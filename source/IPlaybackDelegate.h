@@ -34,8 +34,10 @@ public:
         NumberOfStreams,
         HasDrm,
         Stats,
+        FrameCounters,
         EnableLastSample,
         LastSample,
+        MetricSubscription,
 
         // PullModeAudioPlaybackDelegate Properties
         Volume,
