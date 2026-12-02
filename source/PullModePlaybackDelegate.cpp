@@ -18,6 +18,7 @@
 
 #include "PullModePlaybackDelegate.h"
 #include "ControlBackend.h"
+#include "GStreamerMSEUtils.h"
 #include "GstreamerCatLog.h"
 #include "RialtoGStreamerMSEBaseSink.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
@@ -381,6 +382,27 @@ void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *v
         }
         break;
     }
+    case Property::MetricSubscription:
+    {
+        const guint flags{g_value_get_flags(value)};
+        std::lock_guard<std::mutex> lock(m_metricSubscriptionMutex);
+        std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+        if (!client)
+        {
+            GST_DEBUG_OBJECT(m_sink, "Metric subscription setting enqueued");
+            m_queuedMetricSubscription = flags;
+        }
+        else
+        {
+            // A direct set is newer than anything still queued, so it must not be replayed on attach
+            m_queuedMetricSubscription.reset();
+            if (!client->setMetricSubscription(flags))
+            {
+                GST_ERROR_OBJECT(m_sink, "Could not set metric-subscription");
+            }
+        }
+        break;
+    }
     default:
     {
         break;
@@ -467,6 +489,20 @@ void PullModePlaybackDelegate::getProperty(const Property &type, GValue *value)
     {
         // Mutex inside getLastSample function
         gst_value_take_sample(value, getLastSample());
+        break;
+    }
+    case Property::MetricSubscription:
+    {
+        std::lock_guard<std::mutex> lock(m_metricSubscriptionMutex);
+        if (m_queuedMetricSubscription)
+        {
+            g_value_set_flags(value, *m_queuedMetricSubscription);
+        }
+        else
+        {
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            g_value_set_flags(value, client ? client->getMetricSubscriptionFlags() : 0);
+        }
         break;
     }
     default:
@@ -1022,6 +1058,22 @@ bool PullModePlaybackDelegate::attachToMediaClientAndSetStreamsNumber(const uint
     gchar *parentObjectName = gst_object_get_name(parentObject);
     GST_INFO_OBJECT(m_sink, "Attached media player client with parent %s(%p)", parentObjectName, parentObject);
     g_free(parentObjectName);
+
+    {
+        std::lock_guard<std::mutex> lock(m_metricSubscriptionMutex);
+        if (m_queuedMetricSubscription)
+        {
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                if (!client->setMetricSubscription(*m_queuedMetricSubscription))
+                {
+                    GST_ERROR_OBJECT(m_sink, "Could not set queued metric-subscription");
+                }
+            }
+            m_queuedMetricSubscription.reset();
+        }
+    }
 
     return setStreamsNumber(parentObject);
 }
