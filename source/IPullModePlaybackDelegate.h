@@ -19,7 +19,16 @@
 #pragma once
 
 #include "IPlaybackDelegate.h"
+#include <atomic>
 #include <functional>
+#include <memory>
+
+enum class VideoPullAvailability
+{
+    ORDINARY,
+    READY,
+    PARKED
+};
 
 class IPullModePlaybackDelegate : public IPlaybackDelegate
 {
@@ -36,8 +45,18 @@ public:
     virtual void handleFlushCompleted() = 0;
     virtual GstRefSample getFrontSample() const = 0;
     virtual void popSample() = 0;
-    virtual bool parkIfEmpty(std::function<void()>) { return false; }
-    virtual void cancelParkedPull() {}
+    virtual VideoPullAvailability prepareVideoPull(std::function<void()>, std::weak_ptr<std::atomic<bool>>)
+    {
+        return VideoPullAvailability::ORDINARY;
+    }
+    virtual bool popSampleIfActive(const GstRefSample &, const std::atomic<bool> &cancelled)
+    {
+        if (cancelled)
+            return false;
+        popSample();
+        return true;
+    }
+    virtual void clearParkedPull() {}
     virtual bool isEos() const = 0;
     virtual void lostState() = 0;
     virtual bool isReadyToSendData() const = 0;

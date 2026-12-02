@@ -61,8 +61,9 @@ public:
     GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     GstRefSample getFrontSample() const override;
     void popSample() override;
-    bool parkIfEmpty(std::function<void()> wake) override;
-    void cancelParkedPull() override;
+    bool popSampleIfActive(const GstRefSample &sample, const std::atomic<bool> &cancelled) override;
+    VideoPullAvailability prepareVideoPull(std::function<void()> wake, std::weak_ptr<std::atomic<bool>> cancelled) override;
+    void clearParkedPull() override;
     bool isEos() const override;
     void lostState() override;
     bool isReadyToSendData() const override;
@@ -85,8 +86,10 @@ private:
     void setLastBuffer(GstBuffer *buffer);
 
     bool m_parkImmediateOutput{false};
-    std::function<void()> m_parkedPull;
+    std::function<void()> m_parkedPullWake;
+    std::weak_ptr<std::atomic<bool>> m_parkedPullCancelled;
     void wakePullUnlocked();
+    void popSampleUnlocked();
 
 protected:
     void setParkImmediateOutput(bool immediateOutput);
