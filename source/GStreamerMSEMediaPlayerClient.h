@@ -68,7 +68,7 @@ public:
     void start();
     void stop();
     bool requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                           GStreamerMSEMediaPlayerClient *player);
+                           GStreamerMSEMediaPlayerClient *player, bool isResumedRequest = false);
 
 private:
     std::unique_ptr<IMessageQueue> m_queue;
@@ -122,7 +122,8 @@ class PullBufferMessage : public Message
 public:
     PullBufferMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId, GstElement *rialtoSink,
                       const std::shared_ptr<BufferParser> &bufferParser, IMessageQueue &pullerQueue,
-                      GStreamerMSEMediaPlayerClient *player, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+                      GStreamerMSEMediaPlayerClient *player, const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
+                      bool isResumedRequest = false);
     void handle() override;
 
 private:
@@ -136,13 +137,14 @@ private:
     IMessageQueue &m_pullerQueue;
     GStreamerMSEMediaPlayerClient *m_player;
     std::shared_ptr<IPullModePlaybackDelegate> m_delegate;
+    bool m_isResumedRequest;
 };
 
 class NeedDataMessage : public Message
 {
 public:
     NeedDataMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                    GStreamerMSEMediaPlayerClient *player);
+                    GStreamerMSEMediaPlayerClient *player, bool isResumedRequest = false);
     void handle() override;
 
 private:
@@ -150,6 +152,7 @@ private:
     size_t m_frameCount;
     unsigned int m_needDataRequestId;
     GStreamerMSEMediaPlayerClient *m_player;
+    bool m_isResumedRequest;
 };
 
 class PlaybackStateMessage : public Message
@@ -315,7 +318,9 @@ public:
     void setVideoRectangle(const std::string &rectangleString);
     std::string getVideoRectangle();
 
-    bool requestPullBuffer(int streamId, size_t frameCount, unsigned int needDataRequestId);
+    bool requestPullBuffer(int streamId, size_t frameCount, unsigned int needDataRequestId,
+                           bool isResumedRequest = false);
+    void resumePullBuffer(int32_t sourceId, size_t frameCount, unsigned int needDataRequestId);
     bool handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo);
     bool handleBufferUnderflow(int sourceId);
     bool handleFirstFrameReceived(int sourceId);

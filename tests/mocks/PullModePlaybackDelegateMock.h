@@ -41,5 +41,6 @@ public:
     MOCK_METHOD(bool, isEos, (), (const, override));
     MOCK_METHOD(void, lostState, (), (override));
     MOCK_METHOD(bool, isReadyToSendData, (), (const, override));
-    MOCK_METHOD(bool, deferPullUntilSampleAvailable, (std::function<void()> && resumePull), (override));
+    MOCK_METHOD(bool, deferPullUntilSampleAvailable,
+                (int32_t sourceId, size_t frameCount, unsigned int needDataRequestId), (override));
 };

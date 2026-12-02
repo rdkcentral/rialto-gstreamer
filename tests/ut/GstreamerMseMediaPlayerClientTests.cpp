@@ -429,7 +429,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyNeedMediaDataWithNoSample
     EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true));
     EXPECT_CALL(*m_delegateMock, getFrontSample()).WillOnce(Invoke([]() { return GstRefSample{}; }));
     EXPECT_CALL(*m_delegateMock, isEos()).WillOnce(Return(false));
-    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_)).WillOnce(Return(false));
+    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_, _, _)).WillOnce(Return(false));
     EXPECT_CALL(bufferPullerMsgQueueMock, postMessage(_))
         .WillOnce(Invoke(
             [](const auto &msg)
@@ -454,19 +454,13 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDeferNeedMediaDataUntilSampleAr
 
     expectCallInEventLoop();
     expectPostMessage();
-    std::function<void()> resumePull;
     EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true)).WillOnce(Return(true));
     EXPECT_CALL(*m_delegateMock, getFrontSample())
         .WillOnce(Invoke([]() { return GstRefSample{}; }))
         .WillOnce(Invoke([]() { return GstRefSample{}; }));
     EXPECT_CALL(*m_delegateMock, isEos()).WillOnce(Return(false)).WillOnce(Return(true));
-    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_))
-        .WillOnce(Invoke(
-            [&](std::function<void()> &&callback)
-            {
-                resumePull = std::move(callback);
-                return true;
-            }));
+    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(kSourceId, kFrameCount, kNeedDataRequestId))
+        .WillOnce(Return(true));
     EXPECT_CALL(bufferPullerMsgQueueMock, postMessage(_))
         .Times(2)
         .WillRepeatedly(Invoke(
@@ -477,15 +471,92 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDeferNeedMediaDataUntilSampleAr
             }));
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(_, _)).Times(0);
     m_sut->notifyNeedMediaData(kSourceId, kFrameCount, kNeedDataRequestId, kShmInfo);
-    ASSERT_TRUE(resumePull);
     testing::Mock::VerifyAndClearExpectations(m_mediaPlayerClientBackendMock.get());
 
-    // A sample (here EOS) arrives: the deferred request is pulled again and answered
+    // A sample (here EOS) arrives: the delegate resumes the deferred request, which is pulled again and answered
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(firebolt::rialto::MediaSourceStatus::EOS, kNeedDataRequestId))
         .WillOnce(Return(true));
-    resumePull();
+    m_sut->resumePullBuffer(kSourceId, kFrameCount, kNeedDataRequestId);
 
     gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreResumedRequestForRemovedSource)
+{
+    expectCallInEventLoop();
+    expectPostMessage();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(_, _)).Times(0);
+    m_sut->resumePullBuffer(kUnknownSourceId, kFrameCount, kNeedDataRequestId);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepSampleWhenResumedRequestIsNoLongerValid)
+{
+    RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
+
+    auto &bufferPullerMsgQueueMock{bufferPullerWillBeCreated()};
+    const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+
+    GstBuffer *buffer{gst_buffer_new()};
+    GstCaps *caps{gst_caps_new_simple("application/x-cenc", "rate", G_TYPE_INT, 1, "channels", G_TYPE_INT, 2, nullptr)};
+    GstSample *sample{gst_sample_new(buffer, caps, nullptr, nullptr)};
+    EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, getFrontSample()).WillOnce(Invoke([&]() { return GstRefSample{sample}; }));
+    EXPECT_CALL(*m_delegateMock, popSample()).Times(0);
+
+    expectCallInEventLoop();
+    expectPostMessage();
+    EXPECT_CALL(bufferPullerMsgQueueMock, postMessage(_))
+        .WillOnce(Invoke(
+            [](const auto &msg)
+            {
+                msg->handle();
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, addSegment(kNeedDataRequestId, _))
+        .WillOnce(Return(firebolt::rialto::AddSegmentStatus::ERROR));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(firebolt::rialto::MediaSourceStatus::ERROR, kNeedDataRequestId))
+        .WillOnce(Return(true));
+    m_sut->resumePullBuffer(kSourceId, kFrameCount, kNeedDataRequestId);
+
+    gst_sample_unref(sample);
+    gst_caps_unref(caps);
+    gst_buffer_unref(buffer);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDropSampleOnAddSegmentErrorForNewRequest)
+{
+    RialtoMSEBaseSink *audioSink = createSinkWithMockedDelegate();
+
+    auto &bufferPullerMsgQueueMock{bufferPullerWillBeCreated()};
+    const int32_t kSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+
+    GstBuffer *buffer{gst_buffer_new()};
+    GstCaps *caps{gst_caps_new_simple("application/x-cenc", "rate", G_TYPE_INT, 1, "channels", G_TYPE_INT, 2, nullptr)};
+    GstSample *sample{gst_sample_new(buffer, caps, nullptr, nullptr)};
+    EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, getFrontSample()).WillOnce(Invoke([&]() { return GstRefSample{sample}; }));
+    EXPECT_CALL(*m_delegateMock, popSample());
+
+    expectCallInEventLoop();
+    expectPostMessage();
+    EXPECT_CALL(bufferPullerMsgQueueMock, postMessage(_))
+        .WillOnce(Invoke(
+            [](const auto &msg)
+            {
+                msg->handle();
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, addSegment(kNeedDataRequestId, _))
+        .WillOnce(Return(firebolt::rialto::AddSegmentStatus::ERROR));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, haveData(firebolt::rialto::MediaSourceStatus::OK, kNeedDataRequestId))
+        .WillOnce(Return(true));
+    m_sut->notifyNeedMediaData(kSourceId, kFrameCount, kNeedDataRequestId, kShmInfo);
+
+    gst_sample_unref(sample);
+    gst_caps_unref(caps);
+    gst_buffer_unref(buffer);
     gst_object_unref(audioSink);
 }
 
@@ -551,7 +622,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyNeedMediaDataWithEmptySam
     EXPECT_CALL(*m_delegateMock, isReadyToSendData()).WillOnce(Return(true));
     EXPECT_CALL(*m_delegateMock, getFrontSample()).WillOnce(Invoke([&]() { return GstRefSample{}; }));
     EXPECT_CALL(*m_delegateMock, isEos()).WillOnce(Return(false));
-    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_)).WillOnce(Return(false));
+    EXPECT_CALL(*m_delegateMock, deferPullUntilSampleAvailable(_, _, _)).WillOnce(Return(false));
 
     expectCallInEventLoop();
     expectPostMessage();

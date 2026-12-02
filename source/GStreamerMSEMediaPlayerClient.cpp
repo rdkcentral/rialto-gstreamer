@@ -1030,7 +1030,8 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
            attachedSubtitleSources == m_subtitleStreams;
 }
 
-bool GStreamerMSEMediaPlayerClient::requestPullBuffer(int streamId, size_t frameCount, unsigned int needDataRequestId)
+bool GStreamerMSEMediaPlayerClient::requestPullBuffer(int streamId, size_t frameCount, unsigned int needDataRequestId,
+                                                      bool isResumedRequest)
 {
     bool result = false;
     m_backendQueue->callInEventLoop(
@@ -1044,10 +1045,16 @@ bool GStreamerMSEMediaPlayerClient::requestPullBuffer(int streamId, size_t frame
                 result = false;
                 return;
             }
-            result = sourceIt->second.m_bufferPuller->requestPullBuffer(streamId, frameCount, needDataRequestId, this);
+            result = sourceIt->second.m_bufferPuller->requestPullBuffer(streamId, frameCount, needDataRequestId, this,
+                                                                        isResumedRequest);
         });
 
     return result;
+}
+
+void GStreamerMSEMediaPlayerClient::resumePullBuffer(int32_t sourceId, size_t frameCount, unsigned int needDataRequestId)
+{
+    m_backendQueue->postMessage(std::make_shared<NeedDataMessage>(sourceId, frameCount, needDataRequestId, this, true));
 }
 
 bool GStreamerMSEMediaPlayerClient::handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo)
@@ -1195,10 +1202,11 @@ void BufferPuller::stop()
 }
 
 bool BufferPuller::requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                                     GStreamerMSEMediaPlayerClient *player)
+                                     GStreamerMSEMediaPlayerClient *player, bool isResumedRequest)
 {
-    return m_queue->postMessage(std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId, m_rialtoSink,
-                                                                    m_bufferParser, *m_queue, player, m_delegate));
+    return m_queue->postMessage(std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId,
+                                                                    m_rialtoSink, m_bufferParser, *m_queue, player,
+                                                                    m_delegate, isResumedRequest));
 }
 
 HaveDataMessage::HaveDataMessage(firebolt::rialto::MediaSourceStatus status, int sourceId,
@@ -1221,9 +1229,10 @@ void HaveDataMessage::handle()
 PullBufferMessage::PullBufferMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId,
                                      GstElement *rialtoSink, const std::shared_ptr<BufferParser> &bufferParser,
                                      IMessageQueue &pullerQueue, GStreamerMSEMediaPlayerClient *player,
-                                     const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
+                                     const std::shared_ptr<IPullModePlaybackDelegate> &delegate, bool isResumedRequest)
     : m_sourceId(sourceId), m_frameCount(frameCount), m_needDataRequestId(needDataRequestId), m_rialtoSink(rialtoSink),
-      m_bufferParser(bufferParser), m_pullerQueue(pullerQueue), m_player(player), m_delegate{delegate}
+      m_bufferParser(bufferParser), m_pullerQueue(pullerQueue), m_player(player), m_delegate{delegate},
+      m_isResumedRequest{isResumedRequest}
 {
 }
 
@@ -1232,6 +1241,7 @@ void PullBufferMessage::handle()
     bool isEos = false;
     bool noSampleAvailable{false};
     bool isNoSpace{false};
+    bool isStaleRequest{false};
     unsigned int addedSegments = 0;
 
     for (unsigned int frame = 0; frame < m_frameCount; ++frame)
@@ -1286,6 +1296,16 @@ void PullBufferMessage::handle()
             isNoSpace = true;
             break;
         }
+        if (addSegmentStatus == firebolt::rialto::AddSegmentStatus::ERROR && m_isResumedRequest && 0 == addedSegments)
+        {
+            // A deferred request may have been invalidated (seek, flush, app state change) while it waited for data.
+            // Keep the sample for the next request instead of dropping it.
+            gst_buffer_unmap(buffer, &map);
+            GST_WARNING_OBJECT(m_rialtoSink, "Could not add sample to resumed request %u - keeping the sample",
+                               m_needDataRequestId);
+            isStaleRequest = true;
+            break;
+        }
 
         gst_buffer_unmap(buffer, &map);
         m_delegate->popSample();
@@ -1298,7 +1318,11 @@ void PullBufferMessage::handle()
     }
 
     firebolt::rialto::MediaSourceStatus status = firebolt::rialto::MediaSourceStatus::OK;
-    if (isEos)
+    if (isStaleRequest)
+    {
+        status = firebolt::rialto::MediaSourceStatus::ERROR;
+    }
+    else if (isEos)
     {
         status = firebolt::rialto::MediaSourceStatus::EOS;
     }
@@ -1323,26 +1347,19 @@ bool PullBufferMessage::deferIfNoSamples()
 {
     // For immediate output sources answer the request as soon as a sample arrives, instead of replying
     // NO_AVAILABLE_SAMPLES and waiting for the server's retry timer.
-    return m_delegate->deferPullUntilSampleAvailable(
-        [sourceId = m_sourceId, frameCount = m_frameCount, needDataRequestId = m_needDataRequestId,
-         rialtoSink = m_rialtoSink, bufferParser = m_bufferParser, &pullerQueue = m_pullerQueue, player = m_player,
-         delegate = m_delegate]()
-        {
-            pullerQueue.postMessage(std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId,
-                                                                        rialtoSink, bufferParser, pullerQueue, player,
-                                                                        delegate));
-        });
+    return m_delegate->deferPullUntilSampleAvailable(m_sourceId, m_frameCount, m_needDataRequestId);
 }
 
 NeedDataMessage::NeedDataMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                                 GStreamerMSEMediaPlayerClient *player)
-    : m_sourceId(sourceId), m_frameCount(frameCount), m_needDataRequestId(needDataRequestId), m_player(player)
+                                 GStreamerMSEMediaPlayerClient *player, bool isResumedRequest)
+    : m_sourceId(sourceId), m_frameCount(frameCount), m_needDataRequestId(needDataRequestId), m_player(player),
+      m_isResumedRequest{isResumedRequest}
 {
 }
 
 void NeedDataMessage::handle()
 {
-    if (!m_player->requestPullBuffer(m_sourceId, m_frameCount, m_needDataRequestId))
+    if (!m_player->requestPullBuffer(m_sourceId, m_frameCount, m_needDataRequestId, m_isResumedRequest))
     {
         GST_ERROR("Failed to pull buffer for sourceId=%d and NeedDataRequestId %u", m_sourceId, m_needDataRequestId);
         m_player->m_backendQueue->postMessage(

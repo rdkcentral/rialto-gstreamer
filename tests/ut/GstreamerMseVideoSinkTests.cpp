@@ -22,11 +22,17 @@
 #include "RialtoGStreamerMSEVideoSink.h"
 #include "RialtoGstTest.h"
 
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <thread>
+
 using firebolt::rialto::IMediaPipelineCapabilitiesFactory;
 using firebolt::rialto::MediaPipelineCapabilitiesFactoryMock;
 using firebolt::rialto::MediaPipelineCapabilitiesMock;
 using testing::_;
 using testing::DoAll;
+using testing::Invoke;
 using testing::Return;
 using testing::SetArgReferee;
 using testing::StrictMock;
@@ -892,4 +898,147 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldSendQosEvent)
 
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
+}
+
+class GstreamerMseVideoSinkImmediateOutputTests : public GstreamerMseVideoSinkTests
+{
+protected:
+    void startImmediateOutputPlayback()
+    {
+        m_videoSink = createVideoSink();
+        m_pipeline = createPipelineWithSink(m_videoSink);
+        setPausedState(m_pipeline, m_videoSink);
+        m_sourceId = videoSourceWillBeAttached(createVideoMediaSource());
+        allSourcesWillBeAttached();
+        m_caps = createVideoCaps();
+        setCaps(m_videoSink, m_caps);
+
+        EXPECT_CALL(m_mediaPipelineMock, setImmediateOutput(m_sourceId, true)).WillOnce(Return(true));
+        g_object_set(m_videoSink, "immediate-output", TRUE, nullptr);
+        sendSegment();
+    }
+
+    void sendSegment()
+    {
+        GstSegment *segment{gst_segment_new()};
+        gst_segment_init(segment, GST_FORMAT_TIME);
+        EXPECT_CALL(m_mediaPipelineMock, setSourcePosition(m_sourceId, 0, false, 1.0, GST_CLOCK_TIME_NONE))
+            .WillOnce(Return(true));
+        EXPECT_TRUE(rialto_mse_base_sink_event(m_videoSink->priv->m_sinkPad, GST_OBJECT_CAST(m_videoSink),
+                                               gst_event_new_segment(segment)));
+        gst_segment_free(segment);
+    }
+
+    void requestData()
+    {
+        auto mediaPipelineClient = m_mediaPipelineClient.lock();
+        ASSERT_TRUE(mediaPipelineClient);
+        mediaPipelineClient->notifyNeedMediaData(m_sourceId, kNumOfFrames, kNeedDataRequestId, nullptr);
+    }
+
+    void pushBuffer()
+    {
+        EXPECT_EQ(GST_FLOW_OK, rialto_mse_base_sink_chain(m_videoSink->priv->m_sinkPad, GST_OBJECT_CAST(m_videoSink),
+                                                          gst_buffer_new_allocate(nullptr, 16, nullptr)));
+    }
+
+    void stopPlayback()
+    {
+        setNullState(m_pipeline, m_sourceId);
+        gst_caps_unref(m_caps);
+        gst_object_unref(m_pipeline);
+    }
+
+    static constexpr int kNumOfFrames{1};
+    static constexpr unsigned int kNeedDataRequestId{7};
+    RialtoMSEBaseSink *m_videoSink{nullptr};
+    GstElement *m_pipeline{nullptr};
+    GstCaps *m_caps{nullptr};
+    int32_t m_sourceId{kUnknownSourceId};
+};
+
+TEST_F(GstreamerMseVideoSinkImmediateOutputTests, ShouldAnswerHeldNeedMediaDataWhenBufferArrives)
+{
+    startImmediateOutputPlayback();
+
+    std::atomic<bool> bufferPushed{false};
+    std::promise<void> answered;
+    EXPECT_CALL(m_mediaPipelineMock, addSegment(kNeedDataRequestId, _))
+        .WillOnce(Return(firebolt::rialto::AddSegmentStatus::OK));
+    EXPECT_CALL(m_mediaPipelineMock, haveData(firebolt::rialto::MediaSourceStatus::OK, kNeedDataRequestId))
+        .WillOnce(Invoke(
+            [&](auto, auto)
+            {
+                EXPECT_TRUE(bufferPushed);
+                answered.set_value();
+                return true;
+            }));
+
+    // The queue is empty: the request must be held, not answered with NO_AVAILABLE_SAMPLES
+    requestData();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    bufferPushed = true;
+    pushBuffer();
+    EXPECT_EQ(std::future_status::ready, answered.get_future().wait_for(std::chrono::seconds(1)));
+
+    stopPlayback();
+}
+
+TEST_F(GstreamerMseVideoSinkImmediateOutputTests, ShouldDropHeldNeedMediaDataOnFlush)
+{
+    startImmediateOutputPlayback();
+
+    EXPECT_CALL(m_mediaPipelineMock, haveData(_, _)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, addSegment(_, _)).Times(0);
+
+    requestData();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    constexpr bool kResetTime{true};
+    EXPECT_CALL(m_mediaPipelineMock, flush(m_sourceId, kResetTime, _)).WillOnce(Return(true));
+    EXPECT_TRUE(rialto_mse_base_sink_event(m_videoSink->priv->m_sinkPad, GST_OBJECT_CAST(m_videoSink),
+                                           gst_event_new_flush_start()));
+    EXPECT_TRUE(rialto_mse_base_sink_event(m_videoSink->priv->m_sinkPad, GST_OBJECT_CAST(m_videoSink),
+                                           gst_event_new_flush_stop(kResetTime)));
+    {
+        auto mediaPipelineClient = m_mediaPipelineClient.lock();
+        ASSERT_TRUE(mediaPipelineClient);
+        mediaPipelineClient->notifySourceFlushed(m_sourceId);
+    }
+
+    // A buffer after the flush must not answer the request that was held before it
+    sendSegment();
+    pushBuffer();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    stopPlayback();
+}
+
+TEST_F(GstreamerMseVideoSinkImmediateOutputTests, ShouldAnswerNeedMediaDataWithNoSamplesWhenImmediateOutputDisabled)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+    m_videoSink = videoSink;
+    m_pipeline = pipeline;
+    m_sourceId = videoSourceWillBeAttached(createVideoMediaSource());
+    allSourcesWillBeAttached();
+    m_caps = createVideoCaps();
+    setCaps(m_videoSink, m_caps);
+    sendSegment();
+
+    std::promise<void> answered;
+    EXPECT_CALL(m_mediaPipelineMock,
+                haveData(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, kNeedDataRequestId))
+        .WillOnce(Invoke(
+            [&](auto, auto)
+            {
+                answered.set_value();
+                return true;
+            }));
+    requestData();
+    EXPECT_EQ(std::future_status::ready, answered.get_future().wait_for(std::chrono::seconds(1)));
+
+    stopPlayback();
 }

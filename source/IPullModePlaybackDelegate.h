@@ -20,7 +20,8 @@
 
 #include "IPlaybackDelegate.h"
 
-#include <functional>
+#include <cstddef>
+#include <cstdint>
 
 class IPullModePlaybackDelegate : public IPlaybackDelegate
 {
@@ -44,9 +45,14 @@ public:
     /**
      * @brief Defers a pull request until a sample (or EOS) is available, for immediate output (low latency) sources.
      *
-     * @param[in] resumePull : Called once, outside the sink lock, when a sample or EOS arrives.
+     * Only the request parameters are stored. When a sample or EOS arrives the request is resumed through the
+     * media player client, which checks that the source is still attached.
      *
-     * @retval true if the pull was deferred, false if the caller should answer the request now.
+     * @param[in] sourceId          : The source id of the request.
+     * @param[in] frameCount        : The number of frames requested.
+     * @param[in] needDataRequestId : The need data request id.
+     *
+     * @retval true if the request was deferred or resumed, false if the caller should answer the request now.
      */
-    virtual bool deferPullUntilSampleAvailable(std::function<void()> &&resumePull) = 0;
+    virtual bool deferPullUntilSampleAvailable(int32_t sourceId, size_t frameCount, unsigned int needDataRequestId) = 0;
 };
