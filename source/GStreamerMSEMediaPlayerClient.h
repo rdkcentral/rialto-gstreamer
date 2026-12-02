@@ -65,12 +65,14 @@ public:
                  const std::shared_ptr<BufferParser> &bufferParser,
                  const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
 
+    ~BufferPuller();
     void start();
     void stop();
     bool requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
                            GStreamerMSEMediaPlayerClient *player);
 
 private:
+    const bool m_parkEnabled;
     std::unique_ptr<IMessageQueue> m_queue;
     GstElement *m_rialtoSink;
     std::shared_ptr<BufferParser> m_bufferParser;
@@ -124,8 +126,10 @@ public:
                       const std::shared_ptr<BufferParser> &bufferParser, IMessageQueue &pullerQueue,
                       GStreamerMSEMediaPlayerClient *player, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
     void handle() override;
+    void resumeParked();
 
 private:
+    bool m_wasParked{false};
     int m_sourceId;
     size_t m_frameCount;
     unsigned int m_needDataRequestId;

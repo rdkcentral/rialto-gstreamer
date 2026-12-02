@@ -19,6 +19,7 @@
 #pragma once
 
 #include "IPlaybackDelegate.h"
+#include <functional>
 
 class IPullModePlaybackDelegate : public IPlaybackDelegate
 {
@@ -35,6 +36,8 @@ public:
     virtual void handleFlushCompleted() = 0;
     virtual GstRefSample getFrontSample() const = 0;
     virtual void popSample() = 0;
+    virtual bool parkIfEmpty(std::function<void()>) { return false; }
+    virtual void cancelParkedPull() {}
     virtual bool isEos() const = 0;
     virtual void lostState() = 0;
     virtual bool isReadyToSendData() const = 0;

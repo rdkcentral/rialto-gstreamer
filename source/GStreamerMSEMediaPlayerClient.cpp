@@ -36,6 +36,11 @@ namespace
 const int64_t segmentStartMaximumDiff = 1000000000;
 const int32_t UNKNOWN_STREAMS_NUMBER = -1;
 
+bool isVideoParkEnabled()
+{
+    return g_strcmp0(g_getenv("RIALTO_VIDEO_PARK"), "1") == 0;
+}
+
 const char *toString(const firebolt::rialto::PlaybackError &error)
 {
     switch (error)
@@ -138,7 +143,19 @@ void GStreamerMSEMediaPlayerClient::notifyNeedMediaData(
     return;
 }
 
-void GStreamerMSEMediaPlayerClient::notifyCancelNeedMediaData(int sourceId) {}
+void GStreamerMSEMediaPlayerClient::notifyCancelNeedMediaData(int sourceId)
+{
+    if (isVideoParkEnabled())
+    {
+        m_backendQueue->scheduleInEventLoop(
+            [this, sourceId]()
+            {
+                auto it = m_attachedSources.find(sourceId);
+                if (it != m_attachedSources.end())
+                    it->second.m_delegate->cancelParkedPull();
+            });
+    }
+}
 
 void GStreamerMSEMediaPlayerClient::notifyQos(int32_t sourceId, const firebolt::rialto::QosInfo &qosInfo)
 {
@@ -1179,8 +1196,8 @@ firebolt::rialto::AddSegmentStatus GStreamerMSEMediaPlayerClient::addSegment(
 BufferPuller::BufferPuller(const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory, GstElement *rialtoSink,
                            const std::shared_ptr<BufferParser> &bufferParser,
                            const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
-    : m_queue{messageQueueFactory->createMessageQueue()}, m_rialtoSink(rialtoSink), m_bufferParser(bufferParser),
-      m_delegate{delegate}
+    : m_parkEnabled{isVideoParkEnabled()}, m_queue{messageQueueFactory->createMessageQueue()}, m_rialtoSink(rialtoSink),
+      m_bufferParser(bufferParser), m_delegate{delegate}
 {
 }
 
@@ -1191,14 +1208,32 @@ void BufferPuller::start()
 
 void BufferPuller::stop()
 {
+    if (m_parkEnabled)
+        m_delegate->cancelParkedPull();
     m_queue->stop();
+}
+
+BufferPuller::~BufferPuller()
+{
+    if (m_parkEnabled)
+        m_delegate->cancelParkedPull();
 }
 
 bool BufferPuller::requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
                                      GStreamerMSEMediaPlayerClient *player)
 {
-    return m_queue->postMessage(std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId, m_rialtoSink,
-                                                                    m_bufferParser, *m_queue, player, m_delegate));
+    auto message = std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId, m_rialtoSink,
+                                                       m_bufferParser, *m_queue, player, m_delegate);
+    if (m_parkEnabled && m_delegate->parkIfEmpty(
+                             [this, message]()
+                             {
+                                 message->resumeParked();
+                                 m_queue->postMessage(message);
+                             }))
+    {
+        return true;
+    }
+    return m_queue->postMessage(message);
 }
 
 HaveDataMessage::HaveDataMessage(firebolt::rialto::MediaSourceStatus status, int sourceId,
@@ -1225,6 +1260,11 @@ PullBufferMessage::PullBufferMessage(int sourceId, size_t frameCount, unsigned i
     : m_sourceId(sourceId), m_frameCount(frameCount), m_needDataRequestId(needDataRequestId), m_rialtoSink(rialtoSink),
       m_bufferParser(bufferParser), m_pullerQueue(pullerQueue), m_player(player), m_delegate{delegate}
 {
+}
+
+void PullBufferMessage::resumeParked()
+{
+    m_wasParked = true;
 }
 
 void PullBufferMessage::handle()
@@ -1277,6 +1317,12 @@ void PullBufferMessage::handle()
         }
 
         firebolt::rialto::AddSegmentStatus addSegmentStatus = m_player->addSegment(m_needDataRequestId, mseData);
+        // An invalidated parked request must leave its frame for the replacement request.
+        if (m_wasParked && addSegmentStatus == firebolt::rialto::AddSegmentStatus::ERROR)
+        {
+            gst_buffer_unmap(buffer, &map);
+            break;
+        }
         if (addSegmentStatus == firebolt::rialto::AddSegmentStatus::NO_SPACE)
         {
             gst_buffer_unmap(buffer, &map);

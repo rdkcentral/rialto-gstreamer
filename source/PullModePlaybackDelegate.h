@@ -61,6 +61,8 @@ public:
     GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     GstRefSample getFrontSample() const override;
     void popSample() override;
+    bool parkIfEmpty(std::function<void()> wake) override;
+    void cancelParkedPull() override;
     bool isEos() const override;
     void lostState() override;
     bool isReadyToSendData() const override;
@@ -82,7 +84,12 @@ private:
     GstSample *getLastSample() const;
     void setLastBuffer(GstBuffer *buffer);
 
+    bool m_parkImmediateOutput{false};
+    std::function<void()> m_parkedPull;
+    void wakePullUnlocked();
+
 protected:
+    void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
     GstSegment m_lastSegment{};
