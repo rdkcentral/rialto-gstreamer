@@ -334,7 +334,8 @@ public:
     /**
      * @brief Applies an audio-fade request through the server fade path, never the pipeline volume.
      *        A 0 ms fade is sent as a kMinAudioFadeDuration fade. Requests made before the server pipeline has
-     *        prerolled (no audio sink yet) are held and the latest one is sent when PAUSED or PLAYING is reached.
+     *        prerolled (no audio sink yet) are held: the latest 0 ms request as start level and the latest timed fade
+     *        after it. Both are sent, in that order, when PAUSED or PLAYING is reached.
      */
     void setAudioFade(double targetVolume, uint32_t fadeDuration, firebolt::rialto::EaseType easeType);
     bool getVolume(double &volume);
@@ -385,6 +386,7 @@ private:
     } m_videoRectangle;
 
     firebolt::rialto::PlaybackState m_serverPlaybackState = firebolt::rialto::PlaybackState::IDLE;
+    std::optional<AudioFadeRequest> m_pendingAudioFadeStartLevel;
     std::optional<AudioFadeRequest> m_pendingAudioFade;
     bool m_isServerPrerolled{false};
     ClientState m_clientState = ClientState::IDLE;

@@ -1482,7 +1482,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyHeldAudioFadeWhenServerPla
     m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PLAYING);
 }
 
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyOnlyLatestHeldAudioFade)
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyHeldStartLevelThenTimedAudioFade)
 {
     constexpr uint32_t kFadeDuration{500};
     expectPostMessage();
@@ -1490,8 +1490,67 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyOnlyLatestHeldAudioFade)
     m_sut->setAudioFade(0.0, kDefaultVolumeDuration, kEaseType);
     m_sut->setAudioFade(0.9, kFadeDuration, kEaseType);
 
+    testing::InSequence seq;
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.0, kMinAudioFadeDuration, kEaseType)).WillOnce(Return(true));
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.9, kFadeDuration, kEaseType)).WillOnce(Return(true));
     m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyOnlyLatestHeldStartLevelAndLatestTimedAudioFade)
+{
+    constexpr uint32_t kFirstFadeDuration{300};
+    constexpr uint32_t kFadeDuration{500};
+    expectPostMessage();
+    expectCallInEventLoop();
+    m_sut->setAudioFade(0.2, kDefaultVolumeDuration, kEaseType);
+    m_sut->setAudioFade(0.0, kDefaultVolumeDuration, kEaseType);
+    m_sut->setAudioFade(0.5, kFirstFadeDuration, kEaseType);
+    m_sut->setAudioFade(0.9, kFadeDuration, kEaseType);
+
+    testing::InSequence seq;
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.0, kMinAudioFadeDuration, kEaseType)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.9, kFadeDuration, kEaseType)).WillOnce(Return(true));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDropHeldTimedAudioFadeWhenLaterZeroDurationFadeIsHeld)
+{
+    constexpr uint32_t kFadeDuration{500};
+    expectPostMessage();
+    expectCallInEventLoop();
+    m_sut->setAudioFade(0.9, kFadeDuration, kEaseType);
+    m_sut->setAudioFade(0.3, kDefaultVolumeDuration, kEaseType);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.3, kMinAudioFadeDuration, kEaseType)).WillOnce(Return(true));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyOnlyLatestHeldTimedAudioFadeWithoutStartLevel)
+{
+    constexpr uint32_t kFirstFadeDuration{300};
+    constexpr uint32_t kFadeDuration{500};
+    expectPostMessage();
+    expectCallInEventLoop();
+    m_sut->setAudioFade(0.5, kFirstFadeDuration, kEaseType);
+    m_sut->setAudioFade(0.9, kFadeDuration, kEaseType);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.9, kFadeDuration, kEaseType)).WillOnce(Return(true));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyHeldStartLevelAndTimedAudioFadeOnlyOnce)
+{
+    constexpr uint32_t kFadeDuration{500};
+    expectPostMessage();
+    expectCallInEventLoop();
+    m_sut->setAudioFade(0.0, kDefaultVolumeDuration, kEaseType);
+    m_sut->setAudioFade(0.9, kFadeDuration, kEaseType);
+
+    testing::InSequence seq;
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.0, kMinAudioFadeDuration, kEaseType)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setVolume(0.9, kFadeDuration, kEaseType)).WillOnce(Return(true));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PLAYING);
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldApplyHeldAudioFadeOnlyOnce)

@@ -823,7 +823,15 @@ void GStreamerMSEMediaPlayerClient::setAudioFade(double targetVolume, uint32_t f
             else
             {
                 GST_INFO("Holding audio fade until server pipeline is prerolled");
-                m_pendingAudioFade = kRequest;
+                if (0 == fadeDuration)
+                {
+                    m_pendingAudioFadeStartLevel = kRequest;
+                    m_pendingAudioFade.reset();
+                }
+                else
+                {
+                    m_pendingAudioFade = kRequest;
+                }
             }
             std::unique_lock lock{m_playbackInfoMutex};
             m_playbackInfo.volume = targetVolume;
@@ -835,6 +843,12 @@ void GStreamerMSEMediaPlayerClient::updateAudioFadePath(firebolt::rialto::Playba
     if (firebolt::rialto::PlaybackState::PAUSED == state || firebolt::rialto::PlaybackState::PLAYING == state)
     {
         m_isServerPrerolled = true;
+        if (m_pendingAudioFadeStartLevel)
+        {
+            const AudioFadeRequest kStartLevel{*m_pendingAudioFadeStartLevel};
+            m_pendingAudioFadeStartLevel.reset();
+            sendAudioFade(kStartLevel);
+        }
         if (m_pendingAudioFade)
         {
             const AudioFadeRequest kRequest{*m_pendingAudioFade};
