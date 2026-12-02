@@ -56,7 +56,6 @@ struct _RialtoMSEBaseSinkPrivate
     std::mutex m_sinkMutex;
     std::shared_ptr<IPlaybackDelegate> m_delegate{nullptr};
     std::map<IPlaybackDelegate::Property, GValue> m_queuedProperties{};
-    bool m_reportOutputProtection{false};
     std::atomic<PlaybackMode> m_playbackMode{PlaybackMode::Pull};
 };
 G_END_DECLS

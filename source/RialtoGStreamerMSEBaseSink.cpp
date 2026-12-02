@@ -72,15 +72,6 @@ void rialto_mse_base_sink_initialise_delegate(RialtoMSEBaseSink *sink, const std
         g_value_unset(&value);
     }
     sink->priv->m_queuedProperties.clear();
-
-    if (sink->priv->m_reportOutputProtection)
-    {
-        GValue reportOutputProtection = G_VALUE_INIT;
-        g_value_init(&reportOutputProtection, G_TYPE_BOOLEAN);
-        g_value_set_boolean(&reportOutputProtection, TRUE);
-        delegate->setProperty(IPlaybackDelegate::Property::ReportOutputProtection, &reportOutputProtection);
-        g_value_unset(&reportOutputProtection);
-    }
 }
 
 static std::shared_ptr<IPlaybackDelegate> rialto_mse_base_sink_get_delegate(RialtoMSEBaseSink *sink)
@@ -238,12 +229,10 @@ static void rialto_mse_base_sink_get_property(GObject *object, guint propId, GVa
                                                  value);
         break;
     case PROP_REPORT_OUTPUT_PROTECTION:
-    {
-        RialtoMSEBaseSink *sink = RIALTO_MSE_BASE_SINK(object);
-        std::unique_lock lock{sink->priv->m_sinkMutex};
-        g_value_set_boolean(value, sink->priv->m_reportOutputProtection ? TRUE : FALSE);
+        g_value_set_boolean(value, FALSE);
+        rialto_mse_base_sink_handle_get_property(RIALTO_MSE_BASE_SINK(object),
+                                                 IPlaybackDelegate::Property::ReportOutputProtection, value);
         break;
-    }
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID(object, propId, pspec);
         break;
@@ -271,20 +260,9 @@ static void rialto_mse_base_sink_set_property(GObject *object, guint propId, con
                                                  IPlaybackDelegate::Property::EnableLastSample, value);
         break;
     case PROP_REPORT_OUTPUT_PROTECTION:
-    {
-        RialtoMSEBaseSink *sink = RIALTO_MSE_BASE_SINK(object);
-        std::shared_ptr<IPlaybackDelegate> delegate;
-        {
-            std::unique_lock lock{sink->priv->m_sinkMutex};
-            sink->priv->m_reportOutputProtection = g_value_get_boolean(value) != FALSE;
-            delegate = sink->priv->m_delegate;
-        }
-        if (delegate)
-        {
-            delegate->setProperty(IPlaybackDelegate::Property::ReportOutputProtection, value);
-        }
+        rialto_mse_base_sink_handle_set_property(RIALTO_MSE_BASE_SINK(object),
+                                                 IPlaybackDelegate::Property::ReportOutputProtection, value);
         break;
-    }
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID(object, propId, pspec);
         break;
