@@ -644,6 +644,7 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
         {
             const auto kPreviousState{m_serverPlaybackState};
             m_serverPlaybackState = state;
+            updateAudioFadePath(state);
             switch (state)
             {
             case firebolt::rialto::PlaybackState::PAUSED:
@@ -814,19 +815,48 @@ void GStreamerMSEMediaPlayerClient::setAudioFade(double targetVolume, uint32_t f
     m_backendQueue->callInEventLoop(
         [&]()
         {
-            uint32_t duration{fadeDuration};
-            const bool kIsServerPrerolled{m_serverPlaybackState == firebolt::rialto::PlaybackState::PAUSED ||
-                                          m_serverPlaybackState == firebolt::rialto::PlaybackState::PLAYING ||
-                                          m_serverPlaybackState == firebolt::rialto::PlaybackState::END_OF_STREAM};
-            if (0 == duration && kIsServerPrerolled)
+            const AudioFadeRequest kRequest{targetVolume, fadeDuration, easeType};
+            if (m_isServerPrerolled)
             {
-                GST_INFO("Applying 0 ms audio fade as %u ms fade", kMinAudioFadeDuration);
-                duration = kMinAudioFadeDuration;
+                sendAudioFade(kRequest);
             }
-            m_clientBackend->setVolume(targetVolume, duration, easeType);
+            else
+            {
+                GST_INFO("Holding audio fade until server pipeline is prerolled");
+                m_pendingAudioFade = kRequest;
+            }
             std::unique_lock lock{m_playbackInfoMutex};
             m_playbackInfo.volume = targetVolume;
         });
+}
+
+void GStreamerMSEMediaPlayerClient::updateAudioFadePath(firebolt::rialto::PlaybackState state)
+{
+    if (firebolt::rialto::PlaybackState::PAUSED == state || firebolt::rialto::PlaybackState::PLAYING == state)
+    {
+        m_isServerPrerolled = true;
+        if (m_pendingAudioFade)
+        {
+            const AudioFadeRequest kRequest{*m_pendingAudioFade};
+            m_pendingAudioFade.reset();
+            sendAudioFade(kRequest);
+        }
+    }
+    else if (firebolt::rialto::PlaybackState::STOPPED == state)
+    {
+        m_isServerPrerolled = false;
+    }
+}
+
+void GStreamerMSEMediaPlayerClient::sendAudioFade(const AudioFadeRequest &request)
+{
+    uint32_t duration{request.duration};
+    if (0 == duration)
+    {
+        GST_INFO("Applying 0 ms audio fade as %u ms fade", kMinAudioFadeDuration);
+        duration = kMinAudioFadeDuration;
+    }
+    m_clientBackend->setVolume(request.volume, duration, request.easeType);
 }
 
 bool GStreamerMSEMediaPlayerClient::getVolume(double &volume)
