@@ -267,6 +267,14 @@ sequenceDiagram
 
 Video buffers are pushed into the sink by the upstream GStreamer element through the pad chain function, and `PullModePlaybackDelegate` queues each buffer as a `GstSample`. When the video sink receives a `notifyNeedMediaData` callback from the Rialto server, it is enqueued on the `MessageQueue`. The worker thread dequeues it, posts a `PullBufferMessage` to the `BufferPuller` queue, which dequeues a buffered `GstSample` from the delegate, parses it using `VideoBufferParser`, and calls `addSegment` followed by `haveData` on the Rialto pipeline backend.
 
+For video with `immediate-output=true`, empty requests are parked by default once the stream segment is available. Registering the wake callback and checking the sample queue happen under the same mutex. Frame arrival, EOS, or disabling immediate output posts the saved message directly to the puller queue. Neither queue thread waits for a frame, and waking a request adds no backend queue hop.
+
+Create `/opt/rialto-disable-video-park` to disable parking, or remove it to enable parking. Only the marker's presence matters. The marker is checked when each video source is attached; restart playback to apply a change. `RIALTO_VIDEO_PARK` is no longer used. Audio and video without immediate output keep the ordinary pull behavior.
+
+Each tracked request has an identity and cancellation token. Duplicate requests are coalesced, replacements invalidate older work, and cancellation, successful flush, source removal, stop and shutdown disarm pending work. Queued pull and completion messages check their token so they cannot act on a replacement source. Sample removal checks both cancellation and sample identity under the sink mutex. A failed server flush preserves a valid pending request, or answers it with `NO_AVAILABLE_SAMPLES` if the sink already invalidated it. Ordinary PAUSED and PLAYING transitions preserve pending requests for preroll.
+
+Validation: the native plugin built and 314 focused tests passed, including marker control, direct wakeup, cancellation during delivery, source reuse, conditional sample removal, EOS, flush failure and shutdown. One fresh 10-second 720p60 jitter comparison (seed 1, first second excluded, fakesinks) measured p95 arrival-to-server-appsrc latency of 2.049 ms for the original park implementation and 2.099 ms for this implementation. Both delivered all 600 frames with no empty polls or reported drops. These are native VM submission measurements; target presentation and concurrent lifecycle behavior still require device validation.
+
 ```mermaid
 sequenceDiagram
     participant GSTPipeline as GStreamer Pipeline

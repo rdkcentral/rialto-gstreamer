@@ -100,7 +100,10 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
-    m_parkedPull = {};
+    if (auto cancelled = m_parkedPullCancelled.lock())
+        *cancelled = true;
+    m_parkedPullCancelled.reset();
+    m_parkedPullWake = {};
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
     {
@@ -1010,22 +1013,27 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     return GST_FLOW_OK;
 }
 
-bool PullModePlaybackDelegate::parkIfEmpty(std::function<void()> wake)
+VideoPullAvailability PullModePlaybackDelegate::prepareVideoPull(std::function<void()> wake,
+                                                                 std::weak_ptr<std::atomic<bool>> cancelled)
 {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
-    // A newer request for this source supersedes any parked request.
-    m_parkedPull = {};
-    if (!m_parkImmediateOutput || !m_segmentSet || m_isEos || !m_samples.empty() || m_isServerFlushOngoing ||
-        m_isSinkFlushOngoing)
-        return false;
-    m_parkedPull = std::move(wake);
-    return true;
+    if (!m_parkImmediateOutput || m_isServerFlushOngoing || m_isSinkFlushOngoing)
+        return VideoPullAvailability::ORDINARY;
+
+    // Keep the token after wakeup so a sink flush also invalidates work queued on the puller.
+    m_parkedPullCancelled = std::move(cancelled);
+    if (m_isEos || !m_segmentSet || !m_samples.empty())
+        return VideoPullAvailability::READY;
+
+    m_parkedPullWake = std::move(wake);
+    return VideoPullAvailability::PARKED;
 }
 
-void PullModePlaybackDelegate::cancelParkedPull()
+void PullModePlaybackDelegate::clearParkedPull()
 {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
-    m_parkedPull = {};
+    m_parkedPullCancelled.reset();
+    m_parkedPullWake = {};
 }
 
 void PullModePlaybackDelegate::setParkImmediateOutput(bool immediateOutput)
@@ -1038,11 +1046,11 @@ void PullModePlaybackDelegate::setParkImmediateOutput(bool immediateOutput)
 
 void PullModePlaybackDelegate::wakePullUnlocked()
 {
-    if (m_parkedPull)
+    if (m_parkedPullWake)
     {
-        auto wake = std::move(m_parkedPull);
-        m_parkedPull = {};
-        wake(); // Only posts to the puller. Never waits for it under the sink mutex.
+        auto wake = std::move(m_parkedPullWake);
+        m_parkedPullWake = {};
+        wake(); // Only posts to the puller queue.
     }
 }
 
@@ -1070,6 +1078,20 @@ GstRefSample PullModePlaybackDelegate::getFrontSample() const
 void PullModePlaybackDelegate::popSample()
 {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
+    popSampleUnlocked();
+}
+
+bool PullModePlaybackDelegate::popSampleIfActive(const GstRefSample &sample, const std::atomic<bool> &cancelled)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    if (cancelled || m_samples.empty() || m_samples.front() != sample.get())
+        return false;
+    popSampleUnlocked();
+    return true;
+}
+
+void PullModePlaybackDelegate::popSampleUnlocked()
+{
     if (!m_samples.empty())
     {
         gst_sample_unref(m_samples.front());
