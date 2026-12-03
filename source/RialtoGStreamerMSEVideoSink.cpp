@@ -54,6 +54,7 @@ enum
     PROP_VIDEO_PTS,
     PROP_REPORT_DECODE_ERRORS,
     PROP_QUEUED_FRAMES,
+    PROP_METRIC_SUBSCRIPTION,
     PROP_LAST
 };
 
@@ -134,6 +135,13 @@ static void rialto_mse_video_sink_get_property(GObject *object, guint propId, GV
                                                  IPlaybackDelegate::Property::QueuedFrames, value);
         break;
     }
+    case PROP_METRIC_SUBSCRIPTION:
+    {
+        g_value_set_flags(value, 0); // Set default value
+        rialto_mse_base_sink_handle_get_property(RIALTO_MSE_BASE_SINK(object),
+                                                 IPlaybackDelegate::Property::MetricSubscription, value);
+        break;
+    }
     case PROP_IMMEDIATE_OUTPUT:
     {
         g_value_set_boolean(value, FALSE); // Set default value
@@ -196,6 +204,12 @@ static void rialto_mse_video_sink_set_property(GObject *object, guint propId, co
     {
         rialto_mse_base_sink_handle_set_property(RIALTO_MSE_BASE_SINK(object),
                                                  IPlaybackDelegate::Property::ReportDecodeErrors, value);
+        break;
+    }
+    case PROP_METRIC_SUBSCRIPTION:
+    {
+        rialto_mse_base_sink_handle_set_property(RIALTO_MSE_BASE_SINK(object),
+                                                 IPlaybackDelegate::Property::MetricSubscription, value);
         break;
     }
     case PROP_IMMEDIATE_OUTPUT:
@@ -273,6 +287,10 @@ static void rialto_mse_video_sink_class_init(RialtoMSEVideoSinkClass *klass)
     g_object_class_install_property(gobjectClass, PROP_REPORT_DECODE_ERRORS,
                                     g_param_spec_boolean("report-decode-errors", "Report decode errors",
                                                          "Enable reporting of decode errors", FALSE, G_PARAM_WRITABLE));
+    g_object_class_install_property(gobjectClass, PROP_METRIC_SUBSCRIPTION,
+                                    g_param_spec_flags("metric-subscription", "Metric subscription",
+                                                       "Metric types to report (replaces the current subscription)",
+                                                       get_metric_subscription_flags_type(), 0, G_PARAM_READWRITE));
 
     g_object_class_install_property(gobjectClass, PROP_QUEUED_FRAMES,
                                     g_param_spec_uint("queued-frames", "Queued frames",
