@@ -21,11 +21,32 @@
 #include "GstreamerCatLog.h"
 #include "RialtoGStreamerMSEBaseSink.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
+#include <chrono>
+#include <cstdlib>
 
 #define GST_CAT_DEFAULT rialtoGStreamerCat
 
 namespace
 {
+std::chrono::milliseconds getVideoWaitTimeout()
+{
+    static const auto timeout = []()
+    {
+        constexpr long maxWaitMs = 100;
+        const char *value = std::getenv("RIALTO_VIDEO_WAIT_MS");
+        if (!value)
+            return std::chrono::milliseconds::zero();
+
+        char *end = nullptr;
+        const long waitMs = std::strtol(value, &end, 10);
+        if (end == value || *end || waitMs < 0 || waitMs > maxWaitMs)
+            return std::chrono::milliseconds::zero();
+
+        return std::chrono::milliseconds{waitMs};
+    }();
+    return timeout;
+}
+
 GstObject *getOldestGstBinParent(GstElement *element)
 {
     GstObject *parent = gst_object_get_parent(GST_OBJECT_CAST(element));
@@ -669,6 +690,8 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
+        if (m_waitForImmediateOutputSample && getVideoWaitTimeout().count())
+            m_needDataCondVariable.notify_all();
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
         if (client)
         {
@@ -918,7 +941,11 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
 
     GstSample *sample = gst_sample_new(buffer, m_caps, &m_lastSegment, nullptr);
     if (sample)
+    {
         m_samples.push(sample);
+        if (m_waitForImmediateOutputSample && getVideoWaitTimeout().count())
+            m_needDataCondVariable.notify_all();
+    }
     else
         GST_ERROR_OBJECT(m_sink, "Failed to create a sample");
 
@@ -933,6 +960,23 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     gst_buffer_unref(buffer);
 
     return GST_FLOW_OK;
+}
+
+void PullModePlaybackDelegate::waitForFirstSample()
+{
+    if (!m_waitForImmediateOutputSample)
+        return;
+
+    const auto timeout = getVideoWaitTimeout();
+    if (timeout == std::chrono::milliseconds::zero())
+        return;
+
+    std::unique_lock<std::mutex> lock(m_sinkMutex);
+    m_needDataCondVariable.wait_for(lock, timeout,
+                                    [this]() {
+                                        return !m_samples.empty() || m_isEos || m_isSinkFlushOngoing ||
+                                               m_isServerFlushOngoing || !m_segmentSet;
+                                    });
 }
 
 GstRefSample PullModePlaybackDelegate::getFrontSample() const

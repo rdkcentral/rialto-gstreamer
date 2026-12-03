@@ -35,6 +35,7 @@ public:
     virtual void handleFlushCompleted() = 0;
     virtual GstRefSample getFrontSample() const = 0;
     virtual void popSample() = 0;
+    virtual void waitForFirstSample() {}
     virtual bool isEos() const = 0;
     virtual void lostState() = 0;
     virtual bool isReadyToSendData() const = 0;

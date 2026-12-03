@@ -353,6 +353,7 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         {
             std::unique_lock lock{m_propertyMutex};
             m_immediateOutput = immediateOutput;
+            m_waitForImmediateOutputSample = immediateOutput;
             if (!client)
             {
                 GST_DEBUG_OBJECT(m_sink, "Immediate output setting enqueued");

@@ -61,6 +61,7 @@ public:
     GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     GstRefSample getFrontSample() const override;
     void popSample() override;
+    void waitForFirstSample() override;
     bool isEos() const override;
     void lostState() override;
     bool isReadyToSendData() const override;
@@ -87,6 +88,7 @@ protected:
     GstPad *m_sinkPad{nullptr};
     GstSegment m_lastSegment{};
     GstCaps *m_caps{nullptr};
+    std::atomic<bool> m_waitForImmediateOutputSample{false};
 
     std::atomic<int32_t> m_sourceId{-1};
     std::queue<GstSample *> m_samples{};

@@ -512,6 +512,30 @@ export RIALTO_SOCKET_PATH=/tmp/rialto-0
 export RIALTO_SINKS_RANK=268435455
 ```
 
+### Bounded wait for immediate-output video
+
+Set `RIALTO_VIDEO_WAIT_MS=100` in the playback process environment and explicitly
+set `immediate-output=true` on `rialtomsevideosink` to enable the 100 ms wait.
+The process reads the environment setting on first use. The accepted range is
+0 to 100 ms. Unset, invalid, and out-of-range values resolve to 0, which
+disables the wait.
+
+Before pulling samples, the video puller waits if the queue is empty and a
+segment is active. Queuing a sample, signalling end of stream, or starting a
+sink flush can wake the puller early. The puller then continues its normal
+request handling. The wait occupies the video's puller thread, while the
+backend queue remains available. Shutdown that joins the puller may wait for
+the remaining timeout. Setting `immediate-output=false` during a wait takes
+effect on subsequent waits.
+
+Run the focused tests from the unit test build directory with the same
+environment setting.
+
+```bash
+RIALTO_SINKS_RANK=256 RIALTO_VIDEO_WAIT_MS=100 \
+  ./tests/ut/GstRialtoUnitTests --gtest_filter='GstreamerMseVideoSampleWaitTests.*'
+```
+
 ### Configuration Persistence
 
 Properties set before the NULL→READY transition are queued in `m_queuedProperties` and applied to the delegate once it is initialized.

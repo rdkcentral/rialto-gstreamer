@@ -18,9 +18,14 @@
 
 #include "Matchers.h"
 #include "MediaPipelineCapabilitiesMock.h"
+#include "PullModeVideoPlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSEVideoSink.h"
 #include "RialtoGstTest.h"
+#include <chrono>
+#include <cstdlib>
+#include <future>
+#include <string_view>
 
 using firebolt::rialto::IMediaPipelineCapabilitiesFactory;
 using firebolt::rialto::MediaPipelineCapabilitiesFactoryMock;
@@ -58,6 +63,100 @@ public:
         return firebolt::rialto::IMediaPipeline::MediaSourceVideo{"video/h264", kHasDrm, kWidth, kHeight};
     }
 };
+
+class GstreamerMseVideoSampleWaitTests : public RialtoGstTest
+{
+protected:
+    class VideoDelegate : public PullModeVideoPlaybackDelegate
+    {
+    public:
+        explicit VideoDelegate(GstElement *sink) : PullModeVideoPlaybackDelegate{sink} { m_segmentSet = true; }
+    };
+
+    void SetUp() override
+    {
+        const char *waitMs = std::getenv("RIALTO_VIDEO_WAIT_MS");
+        if (!waitMs || std::string_view{waitMs} != "100")
+            GTEST_SKIP() << "Run this suite with RIALTO_VIDEO_WAIT_MS=100";
+
+        m_sink = gst_element_factory_make("rialtomsevideosink", nullptr);
+        ASSERT_NE(m_sink, nullptr);
+        m_delegate = std::make_unique<VideoDelegate>(m_sink);
+    }
+
+    void TearDown() override
+    {
+        m_delegate.reset();
+        if (m_sink)
+            gst_object_unref(m_sink);
+    }
+
+    void setImmediateOutput(bool enabled)
+    {
+        GValue value = G_VALUE_INIT;
+        g_value_init(&value, G_TYPE_BOOLEAN);
+        g_value_set_boolean(&value, enabled);
+        m_delegate->setProperty(IPlaybackDelegate::Property::ImmediateOutput, &value);
+        g_value_unset(&value);
+    }
+
+    template <typename Signal> void expectEarlyWake(Signal signal)
+    {
+        using namespace std::chrono_literals;
+        setImmediateOutput(true);
+        std::promise<void> started;
+        auto waiting = std::async(std::launch::async,
+                                  [&]()
+                                  {
+                                      started.set_value();
+                                      m_delegate->waitForFirstSample();
+                                  });
+        started.get_future().wait();
+        EXPECT_EQ(waiting.wait_for(10ms), std::future_status::timeout);
+        signal();
+        EXPECT_EQ(waiting.wait_for(70ms), std::future_status::ready);
+        waiting.get();
+    }
+
+    GstElement *m_sink{nullptr};
+    std::unique_ptr<VideoDelegate> m_delegate;
+};
+
+TEST_F(GstreamerMseVideoSampleWaitTests, ShouldOnlyWaitWhenImmediateOutputIsEnabled)
+{
+    using namespace std::chrono;
+    auto start = steady_clock::now();
+    m_delegate->waitForFirstSample();
+    EXPECT_LT(steady_clock::now() - start, milliseconds{80});
+
+    setImmediateOutput(true);
+    start = steady_clock::now();
+    m_delegate->waitForFirstSample();
+    EXPECT_GE(steady_clock::now() - start, milliseconds{100});
+
+    setImmediateOutput(false);
+    start = steady_clock::now();
+    m_delegate->waitForFirstSample();
+    EXPECT_LT(steady_clock::now() - start, milliseconds{80});
+}
+
+TEST_F(GstreamerMseVideoSampleWaitTests, ShouldWakeAfterQueuingASample)
+{
+    expectEarlyWake([&]() { EXPECT_EQ(m_delegate->handleBuffer(gst_buffer_new()), GST_FLOW_OK); });
+    EXPECT_TRUE(m_delegate->getFrontSample());
+}
+
+TEST_F(GstreamerMseVideoSampleWaitTests, ShouldWakeOnEos)
+{
+    expectEarlyWake([&]() { m_delegate->handleEvent(nullptr, GST_OBJECT(m_sink), gst_event_new_eos()); });
+    EXPECT_TRUE(m_delegate->isEos());
+}
+
+TEST_F(GstreamerMseVideoSampleWaitTests, ShouldWakeOnFlushStart)
+{
+    expectEarlyWake([&]() { m_delegate->handleEvent(nullptr, GST_OBJECT(m_sink), gst_event_new_flush_start()); });
+    EXPECT_FALSE(m_delegate->isReadyToSendData());
+}
 
 TEST_F(GstreamerMseVideoSinkTests, ShouldFailToReachPausedStateWhenMediaPipelineCantBeCreated)
 {

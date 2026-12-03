@@ -1229,6 +1229,7 @@ PullBufferMessage::PullBufferMessage(int sourceId, size_t frameCount, unsigned i
 
 void PullBufferMessage::handle()
 {
+    m_delegate->waitForFirstSample();
     bool isEos = false;
     bool isNoSpace{false};
     unsigned int addedSegments = 0;
