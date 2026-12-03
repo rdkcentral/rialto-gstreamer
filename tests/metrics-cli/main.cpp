@@ -263,6 +263,47 @@ bool validateFrameCounters(GstElement *videoSink)
     return valid;
 }
 
+bool subscribeToAllMetricEvents(GstElement *videoSink)
+{
+    constexpr const char *propertyName{"metric-subscription"};
+    constexpr const char *metricNicks[]{"video-frame-drop", "video-decode-error", "video-frame-repeat",
+                                        "buffer-underflow"};
+
+    GParamSpec *property = g_object_class_find_property(G_OBJECT_GET_CLASS(videoSink), propertyName);
+    if (!property)
+    {
+        std::cerr << "The video sink does not expose the '" << propertyName << "' property.\n";
+        return false;
+    }
+
+    const GType flagsType = G_PARAM_SPEC_VALUE_TYPE(property);
+    if (!G_TYPE_IS_FLAGS(flagsType))
+    {
+        std::cerr << "The video sink '" << propertyName << "' property is not a GFlags property.\n";
+        return false;
+    }
+
+    auto *flagsClass = G_FLAGS_CLASS(g_type_class_ref(flagsType));
+    guint subscription{0};
+    for (const char *nick : metricNicks)
+    {
+        const GFlagsValue *value = g_flags_get_value_by_nick(flagsClass, nick);
+        if (!value)
+        {
+            std::cerr << "The video sink '" << propertyName << "' property is missing flag '" << nick << "'.\n";
+            g_type_class_unref(flagsClass);
+            return false;
+        }
+        subscription |= value->value;
+    }
+    g_type_class_unref(flagsClass);
+
+    g_object_set(videoSink, propertyName, subscription, nullptr);
+    std::cout << "Subscribed to Rialto metric events: video-frame-drop, video-decode-error, "
+                 "video-frame-repeat, buffer-underflow\n";
+    return true;
+}
+
 // Waits for one of the requested message types. GST_MESSAGE_APPLICATION messages seen while waiting
 // are handed to the observer and do not end the wait, so metric messages are monitored for the
 // whole run.
@@ -355,6 +396,10 @@ int runPlayback(const Options &options)
     if (!videoSink)
     {
         std::cerr << "Failed to create rialtomsevideosink; the Rialto GStreamer plugin is unavailable.\n";
+    }
+    else if (!subscribeToAllMetricEvents(videoSink))
+    {
+        // The helper reports why the subscription could not be configured.
     }
     else
     {
