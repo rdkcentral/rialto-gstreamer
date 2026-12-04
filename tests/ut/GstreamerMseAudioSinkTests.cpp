@@ -639,10 +639,27 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldWarnWhenParsingAudioFadeStringWithOneVa
     const gchar *kPartialFadeConfig{"50"};
     gdouble targetVolume{0.5};
 
-    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kDefaultVolumeDuration, kDefaultEaseType))
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kMinAudioFadeDurationMs, kDefaultEaseType))
         .WillOnce(Return(true));
 
     g_object_set(textContext.m_sink, "audio-fade", kPartialFadeConfig, nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendOneMsFadeWhenAudioFadeDurationIsZero)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    const gchar *kZeroDurationFadeConfig{"50,0,L"};
+    gdouble targetVolume{0.5};
+
+    EXPECT_CALL(m_mediaPipelineMock,
+                setVolume(targetVolume, kMinAudioFadeDurationMs, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+
+    g_object_set(textContext.m_sink, "audio-fade", kZeroDurationFadeConfig, nullptr);
 
     setNullState(textContext.m_pipeline, textContext.m_sourceId);
     gst_object_unref(textContext.m_pipeline);
