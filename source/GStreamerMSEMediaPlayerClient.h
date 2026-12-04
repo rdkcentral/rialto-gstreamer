@@ -350,6 +350,11 @@ public:
     void destroyClientBackend();
     bool renderFrame();
     void setVolume(double targetVolume, uint32_t volumeDuration, firebolt::rialto::EaseType easeType);
+    /**
+     * @brief Sets the volume as an explicit audio fade, which the Rialto server applies through the
+     *        audio sink even when fadeDuration is 0.
+     */
+    void setAudioFade(double targetVolume, uint32_t fadeDuration, firebolt::rialto::EaseType easeType);
     bool getVolume(double &volume);
     bool getCachedVolume(double &volume);
     void setMute(bool mute, int32_t sourceId);
