@@ -37,6 +37,7 @@ public:
         FrameCounters,
         EnableLastSample,
         LastSample,
+        ReportOutputProtection,
         MetricSubscription,
 
         // PullModeAudioPlaybackDelegate Properties

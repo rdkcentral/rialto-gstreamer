@@ -204,6 +204,17 @@ private:
     GStreamerMSEMediaPlayerClient *m_player;
 };
 
+class OutputRestrictionClearedMessage : public Message
+{
+public:
+    OutputRestrictionClearedMessage(firebolt::rialto::MediaSourceType type, GStreamerMSEMediaPlayerClient *player);
+    void handle() override;
+
+private:
+    firebolt::rialto::MediaSourceType m_type;
+    GStreamerMSEMediaPlayerClient *m_player;
+};
+
 class PlaybackErrorMessage : public Message
 {
 public:
@@ -334,6 +345,7 @@ public:
     bool handleBufferUnderflow(int sourceId);
     bool handleFirstFrameReceived(int sourceId);
     bool handlePlaybackError(int sourceId, firebolt::rialto::PlaybackError error);
+    bool handleOutputRestrictionCleared(firebolt::rialto::MediaSourceType type);
     void stopStreaming();
     void destroyClientBackend();
     bool renderFrame();

@@ -32,6 +32,7 @@
 #include <inttypes.h>
 #include <thread>
 
+#define GST_CAT_DEFAULT rialtoGStreamerCat
 namespace
 {
 // The start time of segment might differ from the first sample which is injected.
@@ -72,6 +73,36 @@ const char *toString(const firebolt::rialto::MediaSourceType &src)
     return "UNKNOWN";
 }
 
+bool postHdcpProtectionFailure(RialtoMSEBaseSink *rialtoSink)
+{
+    // Hold a reference while posting: a synchronous bus handler may detach the source and release the sink
+    std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)> sinkRef{static_cast<RialtoMSEBaseSink *>(
+                                                                                gst_object_ref(rialtoSink)),
+                                                                            &gst_object_unref};
+    // Same message (name and fields) as posted before, so existing applications (AAMP) are unaffected
+    GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
+                                              "HDCP Output Protection Error", "error", G_TYPE_STRING,
+                                              toString(firebolt::rialto::PlaybackError::OUTPUT_PROTECTION), nullptr);
+    GstMessage *message = gst_message_new_application(GST_OBJECT_CAST(rialtoSink), hdcpMsg);
+    const bool kResult = gst_element_post_message(GST_ELEMENT_CAST(rialtoSink), message);
+    if (!kResult)
+    {
+        GST_WARNING_OBJECT(rialtoSink, "Failed to post HDCPProtectionFailure application message");
+    }
+    return kResult;
+}
+
+bool isOutputProtectionReported(const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
+{
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&value, FALSE);
+    delegate->getProperty(IPlaybackDelegate::Property::ReportOutputProtection, &value);
+    const bool kResult = g_value_get_boolean(&value) != FALSE;
+    g_value_unset(&value);
+    return kResult;
+}
+
 bool isValidMetricPhase(const firebolt::rialto::MetricPhase phase)
 {
     switch (phase)
@@ -84,7 +115,6 @@ bool isValidMetricPhase(const firebolt::rialto::MetricPhase phase)
     return false;
 }
 } // namespace
-#define GST_CAT_DEFAULT rialtoGStreamerCat
 GStreamerMSEMediaPlayerClient::GStreamerMSEMediaPlayerClient(
     const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory,
     const std::shared_ptr<firebolt::rialto::client::MediaPlayerClientBackendInterface> &MediaPlayerClientBackend,
@@ -151,9 +181,25 @@ void GStreamerMSEMediaPlayerClient::notifyPlaybackState(firebolt::rialto::Playba
     m_backendQueue->postMessage(std::make_shared<PlaybackStateMessage>(state, this));
 }
 
-void GStreamerMSEMediaPlayerClient::notifyVideoData(bool hasData) {}
+void GStreamerMSEMediaPlayerClient::notifyVideoData(bool hasData)
+{
+    // Temporarily used by Rialto server to report that output protection is restored
+    if (hasData)
+    {
+        m_backendQueue->postMessage(
+            std::make_shared<OutputRestrictionClearedMessage>(firebolt::rialto::MediaSourceType::VIDEO, this));
+    }
+}
 
-void GStreamerMSEMediaPlayerClient::notifyAudioData(bool hasData) {}
+void GStreamerMSEMediaPlayerClient::notifyAudioData(bool hasData)
+{
+    // Temporarily used by Rialto server to report that output protection is restored
+    if (hasData)
+    {
+        m_backendQueue->postMessage(
+            std::make_shared<OutputRestrictionClearedMessage>(firebolt::rialto::MediaSourceType::AUDIO, this));
+    }
+}
 
 void GStreamerMSEMediaPlayerClient::notifyNeedMediaData(
     int32_t sourceId, size_t frameCount, uint32_t needDataRequestId,
@@ -1334,20 +1380,25 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                 return;
             }
 
-            // OUTPUT_PROTECTION is handled separately by posting an application message (not a pipeline error)
+            // OUTPUT_PROTECTION is sent once when output protection (HDCP) is lost. Restore is reported separately
+            // (notifyVideoData / notifyAudioData), where the HDCPProtectionFailure application message is posted.
             if (firebolt::rialto::PlaybackError::OUTPUT_PROTECTION == error)
             {
-                GST_WARNING("HDCP output protection failure, posting HDCPProtectionFailure application message");
-                GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
-                                                          "HDCP Output Protection Error", "error", G_TYPE_STRING,
-                                                          toString(error), nullptr);
-                GstMessage *message =
-                    gst_message_new_application(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink), hdcpMsg);
-                result = gst_element_post_message(GST_ELEMENT_CAST(sourceIt->second.m_rialtoSink), message);
-                if (!result)
+                if (!isOutputProtectionReported(sourceIt->second.m_delegate))
                 {
-                    GST_WARNING("Failed to post HDCPProtectionFailure application message");
+                    GST_WARNING_OBJECT(sourceIt->second.m_rialtoSink,
+                                       "Output protection restricted on %s sink, not reported "
+                                       "(report-output-protection is FALSE)",
+                                       toString(sourceIt->second.getType()));
+                    result = true;
+                    return;
                 }
+                GST_ERROR_OBJECT(sourceIt->second.m_rialtoSink, "Output protection restricted on %s sink",
+                                 toString(sourceIt->second.getType()));
+                sourceIt->second.m_delegate->handleError("Output protection (HDCP) restricted, protected frames are "
+                                                         "dropped",
+                                                         GST_STREAM_ERROR_DECRYPT);
+                result = true;
             }
             else
             {
@@ -1366,6 +1417,28 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
 
                 result = true;
             }
+        });
+
+    return result;
+}
+
+bool GStreamerMSEMediaPlayerClient::handleOutputRestrictionCleared(firebolt::rialto::MediaSourceType type)
+{
+    bool result = false;
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            auto sourceIt = std::find_if(m_attachedSources.begin(), m_attachedSources.end(),
+                                         [type](const auto &source) { return source.second.getType() == type; });
+            if (sourceIt == m_attachedSources.end())
+            {
+                return;
+            }
+            GST_WARNING_OBJECT(sourceIt->second.m_rialtoSink,
+                               "Output protection restored on %s sink, posting HDCPProtectionFailure application "
+                               "message",
+                               toString(type));
+            result = postHdcpProtectionFailure(sourceIt->second.m_rialtoSink);
         });
 
     return result;
@@ -1577,6 +1650,20 @@ void FirstFrameReceivedMessage::handle()
     if (!m_player->handleFirstFrameReceived(m_sourceId))
     {
         GST_ERROR("Failed to handle first frame received for sourceId=%d", m_sourceId);
+    }
+}
+
+OutputRestrictionClearedMessage::OutputRestrictionClearedMessage(firebolt::rialto::MediaSourceType type,
+                                                                 GStreamerMSEMediaPlayerClient *player)
+    : m_type(type), m_player(player)
+{
+}
+
+void OutputRestrictionClearedMessage::handle()
+{
+    if (!m_player->handleOutputRestrictionCleared(m_type))
+    {
+        GST_ERROR("Failed to handle output restriction cleared for %s", toString(m_type));
     }
 }
 
