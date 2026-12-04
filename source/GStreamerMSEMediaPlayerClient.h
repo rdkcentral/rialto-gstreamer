@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -332,7 +333,15 @@ public:
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
     void removeSource(int32_t sourceId);
+    struct AudioFadeRequest
+    {
+        double volume;
+        uint32_t duration;
+        firebolt::rialto::EaseType easeType;
+    };
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
+    void updateAudioFadePath(firebolt::rialto::PlaybackState state);
+    void sendAudioFade(const AudioFadeRequest &request);
     void handleSourceFlushed(int32_t sourceId);
     void sendAllSourcesAttachedIfPossible();
     void setStopping(bool stopping);
@@ -350,6 +359,13 @@ public:
     void destroyClientBackend();
     bool renderFrame();
     void setVolume(double targetVolume, uint32_t volumeDuration, firebolt::rialto::EaseType easeType);
+    /**
+     * @brief Applies an audio-fade request through the server fade path, never the pipeline volume.
+     *        A 0 ms fade is sent as a kMinAudioFadeDuration fade. Requests made before the server pipeline has
+     *        prerolled (no audio sink yet) are held: the latest 0 ms request as start level and the latest timed fade
+     *        after it. Both are sent, in that order, when PAUSED or PLAYING is reached.
+     */
+    void setAudioFade(double targetVolume, uint32_t fadeDuration, firebolt::rialto::EaseType easeType);
     bool getVolume(double &volume);
     bool getCachedVolume(double &volume);
     void setMute(bool mute, int32_t sourceId);
@@ -404,6 +420,9 @@ private:
     } m_videoRectangle;
 
     firebolt::rialto::PlaybackState m_serverPlaybackState = firebolt::rialto::PlaybackState::IDLE;
+    std::optional<AudioFadeRequest> m_pendingAudioFadeStartLevel;
+    std::optional<AudioFadeRequest> m_pendingAudioFade;
+    bool m_isServerPrerolled{false};
     ClientState m_clientState = ClientState::IDLE;
     // To check if the backend message queue and pulling of data to serve backend is stopped or not
     bool m_streamingStopped;

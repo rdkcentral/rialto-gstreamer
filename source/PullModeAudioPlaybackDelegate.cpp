@@ -77,7 +77,7 @@ GstStateChangeReturn PullModeAudioPlaybackDelegate::changeState(GstStateChange t
                 std::lock_guard<std::mutex> lock(m_audioFadeConfigMutex);
                 audioFadeConfig = m_audioFadeConfig;
             }
-            client->setVolume(audioFadeConfig.volume, audioFadeConfig.duration, audioFadeConfig.easeType);
+            client->setAudioFade(audioFadeConfig.volume, audioFadeConfig.duration, audioFadeConfig.easeType);
             m_isAudioFadeQueued = false;
         }
         break;
@@ -489,7 +489,7 @@ void PullModeAudioPlaybackDelegate::setProperty(const Property &type, const GVal
             return;
         }
 
-        client->setVolume(volume, duration, easeType);
+        client->setAudioFade(volume, duration, easeType);
         break;
     }
     case IPlaybackDelegate::Property::LimitBufferingMs:

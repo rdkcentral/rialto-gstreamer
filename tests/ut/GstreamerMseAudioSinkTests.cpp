@@ -610,9 +610,11 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldSetCacheAudioFade)
 
     g_object_set(audioSink, "audio-fade", kAudioFade, nullptr);
 
-    EXPECT_CALL(m_mediaPipelineMock, setVolume(kVolume, kVolumeDuration, kEaseType)).WillOnce(Return(true));
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(kVolume, kVolumeDuration, kEaseType)).WillOnce(Return(true));
+    sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::PAUSED);
 
     setNullState(pipeline, kUnknownSourceId);
 
@@ -638,9 +640,9 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldWarnWhenParsingAudioFadeStringWithOneVa
 
     const gchar *kPartialFadeConfig{"50"};
     gdouble targetVolume{0.5};
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
 
-    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kDefaultVolumeDuration, kDefaultEaseType))
-        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kMinAudioFadeDuration, kDefaultEaseType)).WillOnce(Return(true));
 
     g_object_set(textContext.m_sink, "audio-fade", kPartialFadeConfig, nullptr);
 
@@ -656,9 +658,209 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldApplyAudioFadeWhenClientIsAvailable)
     guint volumeDuration{1000};
     firebolt::rialto::EaseType easeType{firebolt::rialto::EaseType::EASE_IN_CUBIC};
     const gchar *kFadeConfig{"50,1000,I"};
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
 
     EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, volumeDuration, easeType)).WillOnce(Return(true));
     g_object_set(textContext.m_sink, "audio-fade", kFadeConfig, nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldApplyZeroDurationAudioFadeAsMinimalFadeWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "50,0,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepEaseTypeForZeroDurationAudioFadeWhenServerPlaying)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_IN_CUBIC))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,I", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendImmediateAndTimedAudioFadesThroughFadePathWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    testing::InSequence seq;
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.9, 500, firebolt::rialto::EaseType::EASE_LINEAR)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,L", nullptr);
+    g_object_set(textContext.m_sink, "audio-fade", "90,500,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldApplyPartialAudioFadeStringAsMinimalFadeWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, kDefaultEaseType)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "50", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldHoldAudioFadeUntilServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(_, _, _)).Times(0);
+    g_object_set(textContext.m_sink, "audio-fade", "50,0,L", nullptr);
+    testing::Mock::VerifyAndClearExpectations(&m_mediaPipelineMock);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldRestoreAudioWhenAudioFadeSpansPreroll)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    testing::InSequence seq;
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(_, kDefaultVolumeDuration, _)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(1.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,L", nullptr);
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+    g_object_set(textContext.m_sink, "audio-fade", "100,0,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldApplyTc3SequenceSetBeforePrerollThroughFadePath)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    testing::InSequence seq;
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.9, 500, firebolt::rialto::EaseType::EASE_LINEAR)).WillOnce(Return(true));
+
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,L", nullptr);
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+    g_object_set(textContext.m_sink, "audio-fade", "90,500,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldApplyTc3SequenceHeldBeforePrerollAsStartLevelThenFade)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(_, _, _)).Times(0);
+    g_object_set(textContext.m_sink, "audio-fade", "0,0,L", nullptr);
+    g_object_set(textContext.m_sink, "audio-fade", "90,500,L", nullptr);
+    testing::Mock::VerifyAndClearExpectations(&m_mediaPipelineMock);
+
+    testing::InSequence seq;
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.0, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.9, 500, firebolt::rialto::EaseType::EASE_LINEAR)).WillOnce(Return(true));
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendVolumePropertyBeforePrerollAndHoldAudioFade)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.8, kDefaultVolumeDuration, kDefaultEaseType)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "volume", 0.8, nullptr);
+    g_object_set(textContext.m_sink, "audio-fade", "50,0,L", nullptr);
+    testing::Mock::VerifyAndClearExpectations(&m_mediaPipelineMock);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendZeroDurationAudioFadeAsMinimalFadeDuringSeek)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::SEEKING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.2, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "20,0,L", nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldHoldQueuedAudioFadeUntilServerPrerolled)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    GstElement *pipeline = createPipelineWithSink(audioSink);
+
+    g_object_set(audioSink, "audio-fade", "50,0,L", nullptr);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(_, _, _)).Times(0);
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    testing::Mock::VerifyAndClearExpectations(&m_mediaPipelineMock);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.5, kMinAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::PAUSED);
+
+    setNullState(pipeline, kUnknownSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepVolumePropertyImmediateWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(0.8, kDefaultVolumeDuration, kDefaultEaseType)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "volume", 0.8, nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldKeepNonZeroAudioFadeDurationWhenServerPrerolled)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+    sendPlaybackStateNotification(textContext.m_sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(1.0, 1, firebolt::rialto::EaseType::EASE_OUT_CUBIC)).WillOnce(Return(true));
+    g_object_set(textContext.m_sink, "audio-fade", "100,1,O", nullptr);
 
     setNullState(textContext.m_pipeline, textContext.m_sourceId);
     gst_object_unref(textContext.m_pipeline);
