@@ -300,7 +300,7 @@ public:
     void notifyPlaybackInfo(const firebolt::rialto::PlaybackInfo &playbackInfo) override;
     void notifyMetric(const firebolt::rialto::MetricEvent &metric) override;
 
-    int64_t getPosition(int32_t sourceId);
+    int64_t getPosition(firebolt::rialto::MediaSourceType mediaSourceType);
     bool getDuration(int64_t &duration);
     bool setImmediateOutput(int32_t sourceId, bool immediateOutput);
     bool setReportDecodeErrors(int32_t sourceId, bool reportDecodeErrors);
