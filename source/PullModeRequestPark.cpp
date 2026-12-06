@@ -100,12 +100,12 @@ bool PullModeRequestPark::complete(IPullModePlaybackDelegate &delegate,
 
 std::shared_ptr<ParkedNeedDataRequest> PullModeRequestPark::clearIfCancelled(IPullModePlaybackDelegate &delegate)
 {
-    auto request = m_request;
-    if (!request || !request->cancelled)
+    auto cancelledRequest = m_request;
+    if (!cancelledRequest || !cancelledRequest->cancelled)
         return nullptr;
 
     clear(delegate);
-    return request;
+    return cancelledRequest;
 }
 
 void ParkedPullWakeup::trackCancellation(std::weak_ptr<std::atomic<bool>> cancelled)
@@ -123,9 +123,9 @@ void ParkedPullWakeup::wake()
 {
     if (m_wake)
     {
-        auto wake = std::move(m_wake);
+        auto wakeCallback = std::move(m_wake);
         m_wake = {};
-        wake(); // Only posts to the puller queue.
+        wakeCallback(); // Only posts to the puller queue.
     }
 }
 
