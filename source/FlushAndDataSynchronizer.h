@@ -23,6 +23,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 class FlushAndDataSynchronizer : public IFlushAndDataSynchronizer
@@ -43,8 +44,9 @@ class FlushAndDataSynchronizer : public IFlushAndDataSynchronizer
 
     struct SourceState
     {
-        FlushState flushState;
-        DataState dataState;
+        FlushState flushState{FlushState::IDLE};
+        DataState dataState{DataState::NO_DATA};
+        uint64_t generation{0};
     };
 
     struct FlushData
@@ -54,22 +56,35 @@ class FlushAndDataSynchronizer : public IFlushAndDataSynchronizer
     };
 
 public:
+    struct ProgressToken
+    {
+        int32_t sourceId;
+        uint64_t generation;
+    };
+
     FlushAndDataSynchronizer() = default;
     ~FlushAndDataSynchronizer() override = default;
 
     void addSource(int32_t sourceId) override;
     void removeSource(int32_t sourceId) override;
     void notifyFlushStarted(int32_t sourceId) override;
+    ProgressToken beginFlush(int32_t sourceId);
+    void abortFlush(const ProgressToken &token);
     void notifyFlushCompleted(int32_t sourceId) override;
     void notifyDataReceived(int32_t sourceId) override;
     void notifyDataPushed(int32_t sourceId) override;
+    std::optional<ProgressToken> captureProgressToken(int32_t sourceId) const;
+    void notifyDataPushed(const ProgressToken &token);
     void waitIfRequired(int32_t sourceId) override;
     bool isAnySourceFlushing() const override;
 
 private:
+    void markDataPushed(int32_t sourceId, SourceState &source);
+
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     std::map<int32_t, SourceState> m_sourceStates;
+    uint64_t m_generation{0};
 };
 
 #endif // FLUSH_AND_DATA_SYNCHRONIZER_H_

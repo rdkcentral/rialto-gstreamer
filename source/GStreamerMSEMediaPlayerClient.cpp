@@ -704,7 +704,7 @@ void GStreamerMSEMediaPlayerClient::setPlaybackRate(double rate)
 
 void GStreamerMSEMediaPlayerClient::flush(int32_t sourceId, bool resetTime)
 {
-    m_flushAndDataSynchronizer.notifyFlushStarted(sourceId);
+    const auto flushToken = m_flushAndDataSynchronizer.beginFlush(sourceId);
     m_backendQueue->callInEventLoop(
         [&]()
         {
@@ -714,6 +714,7 @@ void GStreamerMSEMediaPlayerClient::flush(int32_t sourceId, bool resetTime)
             if (sourceIt == m_attachedSources.end())
             {
                 GST_ERROR("Cannot flush - there's no attached source with id %d", sourceId);
+                m_flushAndDataSynchronizer.abortFlush(flushToken);
                 return;
             }
             auto &source = sourceIt->second;
@@ -721,7 +722,7 @@ void GStreamerMSEMediaPlayerClient::flush(int32_t sourceId, bool resetTime)
             {
                 GST_ERROR("Flush operation failed for source with id %d", sourceId);
                 source.m_delegate->handleFlushCompleted();
-                m_flushAndDataSynchronizer.notifyFlushCompleted(sourceId);
+                m_flushAndDataSynchronizer.abortFlush(flushToken);
                 if (auto request = source.m_parkedNeedData; request && request->cancelled)
                 {
                     // The sink dropped its buffers, but the server still owns the request.
@@ -1330,7 +1331,9 @@ void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCou
     {
         if (m_stoppingParkedRequests)
             return;
-        source.m_parkedNeedData = std::make_shared<ParkedNeedDataRequest>(requestId, frameCount);
+        source.m_parkedNeedData =
+            std::make_shared<ParkedNeedDataRequest>(requestId, frameCount,
+                                                    m_flushAndDataSynchronizer.captureProgressToken(sourceId));
     }
 
     if (!source.m_bufferPuller->requestPullBuffer(sourceId, frameCount, requestId, this, source.m_parkedNeedData))
@@ -1592,14 +1595,9 @@ void HaveDataMessage::handle()
         return;
     }
 
-    if (m_parkedRequest)
-    {
-        if (m_player->m_stoppingParkedRequests || !m_player->completeParkedNeedData(sourceIt->second, m_parkedRequest))
-            return;
-
-        if (m_status == firebolt::rialto::MediaSourceStatus::OK || m_status == firebolt::rialto::MediaSourceStatus::EOS)
-            m_player->getFlushAndDataSynchronizer().notifyDataPushed(m_sourceId);
-    }
+    if (m_parkedRequest &&
+        (m_player->m_stoppingParkedRequests || !m_player->completeParkedNeedData(sourceIt->second, m_parkedRequest)))
+        return;
 
     m_player->m_clientBackend->haveData(m_status, m_needDataRequestId);
 }
@@ -1642,6 +1640,25 @@ void PullBufferMessage::handle()
     bool isNoSpace{false};
     unsigned int addedSegments = 0;
 
+    // Consumed data stays consumed if cancellation prevents the IPC completion.
+    struct ParkedPullProgress
+    {
+        FlushAndDataSynchronizer &synchronizer;
+        std::optional<FlushAndDataSynchronizer::ProgressToken> token;
+        bool consumed{false};
+
+        void publish()
+        {
+            if (token && consumed)
+            {
+                synchronizer.notifyDataPushed(*token);
+                token.reset();
+            }
+        }
+
+        ~ParkedPullProgress() { publish(); }
+    } progress{m_player->m_flushAndDataSynchronizer, m_parkedRequest ? m_parkedRequest->progressToken : std::nullopt};
+
     for (unsigned int frame = 0; frame < m_frameCount; ++frame)
     {
         if (isCancelled())
@@ -1658,6 +1675,7 @@ void PullBufferMessage::handle()
             if (delegate->isEos())
             {
                 isEos = true;
+                progress.consumed = true;
             }
             else
             {
@@ -1714,11 +1732,13 @@ void PullBufferMessage::handle()
         if (!popSample(*delegate, sample))
             return;
         addedSegments++;
+        progress.consumed = true;
     }
 
     if (isCancelled())
         return;
 
+    progress.publish();
     firebolt::rialto::MediaSourceStatus status = firebolt::rialto::MediaSourceStatus::OK;
     if (isEos)
     {

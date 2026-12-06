@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <future>
 
 using firebolt::rialto::MediaSourceMock;
@@ -3006,8 +3007,40 @@ protected:
         expectResponse(firebolt::rialto::MediaSourceStatus::OK, id);
     }
 
-    void request(uint32_t id) { m_sut->notifyNeedMediaData(m_id, 1, id, nullptr); }
+    void request(uint32_t id, size_t frameCount = 1) { m_sut->notifyNeedMediaData(m_id, frameCount, id, nullptr); }
     void arrive() { ASSERT_EQ(GST_FLOW_OK, m_delegate->handleBuffer(gst_buffer_new_allocate(nullptr, 1, nullptr))); }
+
+    void completeVideoFlush()
+    {
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, flush(m_id, kResetTime, _))
+            .WillOnce(DoAll(SetArgReferee<2>(false), Return(true)));
+        m_sut->flush(m_id, kResetTime);
+        m_sut->notifySourceFlushed(m_id);
+    }
+
+    void expectAudioWait(bool released)
+    {
+        constexpr int32_t audioId{1000};
+        constexpr auto timeout = std::chrono::seconds{1};
+        auto &synchronizer = m_sut->getFlushAndDataSynchronizer();
+        synchronizer.addSource(audioId);
+        std::promise<void> started;
+        auto startedFuture = started.get_future();
+        auto wait = std::async(std::launch::async,
+                               [&]
+                               {
+                                   started.set_value();
+                                   synchronizer.waitIfRequired(audioId);
+                               });
+        EXPECT_EQ(startedFuture.wait_for(timeout), std::future_status::ready);
+        auto status = wait.wait_for(released ? timeout : std::chrono::milliseconds{50});
+        EXPECT_EQ(status, released ? std::future_status::ready : std::future_status::timeout);
+        // Release the waiter before joining even if the assertion fails.
+        if (status != std::future_status::ready)
+            synchronizer.notifyDataPushed(m_id);
+        wait.get();
+        synchronizer.removeSource(audioId);
+    }
 
     void cancel()
     {
@@ -3143,6 +3176,66 @@ TEST_F(ParkedPullTests, CancelInvalidatesQueuedPull)
     EXPECT_TRUE(m_delegate->getFrontSample());
 }
 
+TEST_F(ParkedPullTests, CancelAfterConsumptionStillReleasesAudioWait)
+{
+    completeVideoFlush();
+    request(10);
+    std::shared_ptr<Message> pulled;
+    expectPull(pulled);
+    arrive();
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
+    ASSERT_TRUE(pulled);
+
+    std::shared_ptr<Message> completion;
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, addSegment(10, _)).WillOnce(Return(firebolt::rialto::AddSegmentStatus::OK));
+    EXPECT_CALL(m_messageQueueMock, postMessage(_))
+        .WillOnce(DoAll(testing::SaveArg<0>(&completion), Return(true)))
+        .RetiresOnSaturation();
+    pulled->handle();
+    ASSERT_TRUE(completion);
+    EXPECT_FALSE(m_delegate->getFrontSample());
+
+    cancel();
+    completion->handle();
+    expectAudioWait(true);
+}
+
+TEST_F(ParkedPullTests, CancelDuringSecondAddPreservesFirstFrameProgress)
+{
+    completeVideoFlush();
+    request(10, 2);
+    std::shared_ptr<Message> pulled;
+    expectPull(pulled);
+    arrive();
+    arrive();
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
+    ASSERT_TRUE(pulled);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, addSegment(10, _))
+        .WillOnce(Return(firebolt::rialto::AddSegmentStatus::OK))
+        .WillOnce(Invoke(
+            [this](auto, const auto &)
+            {
+                cancel();
+                return firebolt::rialto::AddSegmentStatus::OK;
+            }));
+    pulled->handle();
+    ASSERT_TRUE(m_delegate->getFrontSample());
+    m_delegate->popSample();
+    EXPECT_FALSE(m_delegate->getFrontSample());
+    expectAudioWait(true);
+}
+
+TEST_F(ParkedPullTests, CancellingEmptyRequestKeepsAudioWaitBlocked)
+{
+    completeVideoFlush();
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
+    request(10);
+    cancel();
+    EXPECT_FALSE(m_delegate->getFrontSample());
+    expectAudioWait(false);
+}
+
 TEST_F(ParkedPullTests, RemovingSourceDisarmsDeferredRequest)
 {
     request(10);
@@ -3244,9 +3337,11 @@ TEST_F(ParkedPullTests, FailedServerFlushKeepsValidRequestArmed)
     std::shared_ptr<Message> pulled;
     expectPull(pulled);
     arrive();
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
     ASSERT_TRUE(pulled);
     expectFrame(10);
     pulled->handle();
+    expectAudioWait(true);
 }
 
 TEST_F(ParkedPullTests, FailedServerFlushCompletesRequestInvalidatedBySinkFlush)
@@ -3281,7 +3376,9 @@ TEST_F(ParkedPullTests, NewerRequestReplacesDeferredRequestAndPreservesSampleOnA
 
 TEST_F(ParkedPullTests, ReadyRequestPreservesSampleOnAddError)
 {
+    completeVideoFlush();
     arrive();
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
     std::shared_ptr<Message> pulled;
     expectPull(pulled);
     request(10);
@@ -3291,17 +3388,59 @@ TEST_F(ParkedPullTests, ReadyRequestPreservesSampleOnAddError)
     expectResponse(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, 10);
     pulled->handle();
     EXPECT_TRUE(m_delegate->getFrontSample());
+    expectAudioWait(false);
+}
+
+TEST_F(ParkedPullTests, NoSpaceBeforeFirstSegmentKeepsAudioWaitBlocked)
+{
+    completeVideoFlush();
+    request(10);
+    std::shared_ptr<Message> pulled;
+    expectPull(pulled);
+    arrive();
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
+    ASSERT_TRUE(pulled);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, addSegment(10, _))
+        .WillOnce(Return(firebolt::rialto::AddSegmentStatus::NO_SPACE));
+    expectResponse(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, 10);
+    pulled->handle();
+    EXPECT_TRUE(m_delegate->getFrontSample());
+    expectAudioWait(false);
 }
 
 TEST_F(ParkedPullTests, EosWakesDeferredRequestWithoutAFrame)
 {
+    completeVideoFlush();
     request(10);
     std::shared_ptr<Message> pulled;
     expectPull(pulled);
     m_delegate->handleEvent(nullptr, nullptr, gst_event_new_eos());
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
     ASSERT_TRUE(pulled);
     expectResponse(firebolt::rialto::MediaSourceStatus::EOS, 10);
     pulled->handle();
+    expectAudioWait(true);
+}
+
+TEST_F(ParkedPullTests, CancelAfterEosStillReleasesAudioWait)
+{
+    completeVideoFlush();
+    request(10);
+    std::shared_ptr<Message> pulled;
+    expectPull(pulled);
+    m_delegate->handleEvent(nullptr, nullptr, gst_event_new_eos());
+    m_sut->getFlushAndDataSynchronizer().notifyDataReceived(m_id);
+    ASSERT_TRUE(pulled);
+
+    std::shared_ptr<Message> completion;
+    EXPECT_CALL(m_messageQueueMock, postMessage(_))
+        .WillOnce(DoAll(testing::SaveArg<0>(&completion), Return(true)))
+        .RetiresOnSaturation();
+    pulled->handle();
+    ASSERT_TRUE(completion);
+    cancel();
+    completion->handle();
+    expectAudioWait(true);
 }
 
 TEST_F(ParkedPullTests, DisablingImmediateOutputWakesDeferredRequestOnce)

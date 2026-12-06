@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -69,10 +70,15 @@ struct FrameCounters
 
 struct ParkedNeedDataRequest
 {
-    ParkedNeedDataRequest(uint32_t id, size_t frameCount) : id{id}, frameCount{frameCount} {}
+    ParkedNeedDataRequest(uint32_t id, size_t frameCount,
+                          std::optional<FlushAndDataSynchronizer::ProgressToken> progressToken)
+        : id{id}, frameCount{frameCount}, progressToken{progressToken}
+    {
+    }
 
     const uint32_t id;
     const size_t frameCount;
+    const std::optional<FlushAndDataSynchronizer::ProgressToken> progressToken;
     std::atomic<bool> cancelled{false};
 };
 
