@@ -26,6 +26,7 @@
 
 #include "ControlBackendInterface.h"
 #include "MediaPlayerManager.h"
+#include "PullModeRequestPark.h"
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -88,9 +89,7 @@ private:
     void setLastBuffer(GstBuffer *buffer);
 
     bool m_parkImmediateOutput{false};
-    std::function<void()> m_parkedPullWake;
-    std::weak_ptr<std::atomic<bool>> m_parkedPullCancelled;
-    void wakePullUnlocked();
+    ParkedPullWakeup m_parkedPullWakeup;
     void popSampleUnlocked();
 
 protected:

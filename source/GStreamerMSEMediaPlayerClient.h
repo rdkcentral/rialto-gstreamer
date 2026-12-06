@@ -43,6 +43,7 @@
 #include "IPullModePlaybackDelegate.h"
 #include "MediaCommon.h"
 #include "MediaPlayerClientBackendInterface.h"
+#include "PullModeRequestPark.h"
 #include "RialtoGStreamerMSEBaseSink.h"
 
 #define DEFAULT_MAX_VIDEO_WIDTH 3840
@@ -68,20 +69,6 @@ struct FrameCounters
     uint64_t timestamp{0};
 };
 
-struct ParkedNeedDataRequest
-{
-    ParkedNeedDataRequest(uint32_t id, size_t frameCount,
-                          std::optional<FlushAndDataSynchronizer::ProgressToken> progressToken)
-        : id{id}, frameCount{frameCount}, progressToken{progressToken}
-    {
-    }
-
-    const uint32_t id;
-    const size_t frameCount;
-    const std::optional<FlushAndDataSynchronizer::ProgressToken> progressToken;
-    std::atomic<bool> cancelled{false};
-};
-
 class BufferPuller
 {
 public:
@@ -93,7 +80,7 @@ public:
     void stop();
     bool isVideoParkEnabled() const { return m_videoParkEnabled; }
     bool requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                           GStreamerMSEMediaPlayerClient *player, std::shared_ptr<ParkedNeedDataRequest> &parkedRequest);
+                           GStreamerMSEMediaPlayerClient *player, PullModeRequestPark &requestPark);
 
 private:
     const bool m_videoParkEnabled;
@@ -106,6 +93,7 @@ private:
 class AttachedSource
 {
     friend class GStreamerMSEMediaPlayerClient;
+    friend class HaveDataMessage;
 
 public:
     AttachedSource(RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<BufferPuller> &puller,
@@ -123,7 +111,7 @@ private:
     std::shared_ptr<BufferPuller> m_bufferPuller;
     std::shared_ptr<IPullModePlaybackDelegate> m_delegate;
     std::unordered_set<uint32_t> m_ongoingNeedDataRequests;
-    std::shared_ptr<ParkedNeedDataRequest> m_parkedNeedData;
+    PullModeRequestPark m_requestPark;
     firebolt::rialto::MediaSourceType m_type = firebolt::rialto::MediaSourceType::UNKNOWN;
     int64_t m_position = 0;
     bool m_isFlushing = false;
@@ -401,9 +389,6 @@ private:
     void sendAllSourcesAttachedIfPossibleInternal();
     bool checkIfAllAttachedSourcesInStates(const std::vector<ClientState> &states);
     void handleNeedData(int sourceId, size_t frameCount, uint32_t requestId);
-    static bool completeParkedNeedData(AttachedSource &source, const std::shared_ptr<ParkedNeedDataRequest> &request);
-    static void clearParkedNeedData(AttachedSource &source);
-    static void cancelParkedNeedData(AttachedSource &source);
 
     std::unique_ptr<IMessageQueue> m_backendQueue;
     std::shared_ptr<IMessageQueueFactory> m_messageQueueFactory;

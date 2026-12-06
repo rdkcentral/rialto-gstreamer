@@ -151,7 +151,7 @@ void GStreamerMSEMediaPlayerClient::stopStreaming()
 
         for (auto &source : m_attachedSources)
         {
-            cancelParkedNeedData(source.second);
+            source.second.m_requestPark.cancel(*source.second.m_delegate);
             source.second.m_bufferPuller->stop();
         }
 
@@ -220,7 +220,7 @@ void GStreamerMSEMediaPlayerClient::notifyCancelNeedMediaData(int sourceId)
         {
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
-                cancelParkedNeedData(sourceIt->second);
+                sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
         });
 }
 
@@ -692,7 +692,7 @@ void GStreamerMSEMediaPlayerClient::stop()
         [&]()
         {
             for (auto &source : m_attachedSources)
-                cancelParkedNeedData(source.second);
+                source.second.m_requestPark.cancel(*source.second.m_delegate);
             m_clientBackend->stop();
         });
 }
@@ -723,15 +723,14 @@ void GStreamerMSEMediaPlayerClient::flush(int32_t sourceId, bool resetTime)
                 GST_ERROR("Flush operation failed for source with id %d", sourceId);
                 source.m_delegate->handleFlushCompleted();
                 m_flushAndDataSynchronizer.abortFlush(flushToken);
-                if (auto request = source.m_parkedNeedData; request && request->cancelled)
+                if (auto request = source.m_requestPark.clearIfCancelled(*source.m_delegate))
                 {
                     // The sink dropped its buffers, but the server still owns the request.
-                    clearParkedNeedData(source);
                     m_clientBackend->haveData(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, request->id);
                 }
                 return;
             }
-            cancelParkedNeedData(source);
+            source.m_requestPark.cancel(*source.m_delegate);
             source.m_isFlushing = true;
 
             if (async)
@@ -906,7 +905,7 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
         {
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
-                cancelParkedNeedData(sourceIt->second);
+                sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
             if (!m_clientBackend->removeSource(sourceId))
             {
                 GST_WARNING("Remove source %d failed", sourceId);
@@ -986,7 +985,7 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                 wasPlayingBeforeEos = false;
                 for (auto &source : m_attachedSources)
                 {
-                    cancelParkedNeedData(source.second);
+                    source.second.m_requestPark.cancel(*source.second.m_delegate);
                     source.second.m_delegate->handleError("Rialto server playback failed");
                 }
                 for (auto &source : m_attachedSources)
@@ -1322,54 +1321,21 @@ void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCou
     }
 
     auto &source = sourceIt->second;
-    if (const auto &request = source.m_parkedNeedData;
-        request && !request->cancelled && request->id == requestId && request->frameCount == frameCount)
+    if (!source.m_requestPark.replaceIfNew(*source.m_delegate, requestId, frameCount))
         return;
 
-    cancelParkedNeedData(source);
     if (source.m_bufferPuller->isVideoParkEnabled() && frameCount > 0 && !source.m_isFlushing)
     {
         if (m_stoppingParkedRequests)
             return;
-        source.m_parkedNeedData =
-            std::make_shared<ParkedNeedDataRequest>(requestId, frameCount,
-                                                    m_flushAndDataSynchronizer.captureProgressToken(sourceId));
+        source.m_requestPark.track(requestId, frameCount, m_flushAndDataSynchronizer.captureProgressToken(sourceId));
     }
 
-    if (!source.m_bufferPuller->requestPullBuffer(sourceId, frameCount, requestId, this, source.m_parkedNeedData))
+    if (!source.m_bufferPuller->requestPullBuffer(sourceId, frameCount, requestId, this, source.m_requestPark))
     {
         GST_ERROR("Failed to pull buffer for sourceId=%d and NeedDataRequestId %u", sourceId, requestId);
         m_backendQueue->postMessage(std::make_shared<HaveDataMessage>(firebolt::rialto::MediaSourceStatus::ERROR, sourceId,
-                                                                      requestId, this, source.m_parkedNeedData));
-    }
-}
-
-void GStreamerMSEMediaPlayerClient::clearParkedNeedData(AttachedSource &source)
-{
-    source.m_delegate->clearParkedPull();
-    source.m_parkedNeedData.reset();
-}
-
-bool GStreamerMSEMediaPlayerClient::completeParkedNeedData(AttachedSource &source,
-                                                           const std::shared_ptr<ParkedNeedDataRequest> &request)
-{
-    if (source.m_parkedNeedData != request)
-        return false;
-
-    source.m_delegate->clearParkedPull();
-    if (request->cancelled)
-        return false;
-
-    source.m_parkedNeedData.reset();
-    return true;
-}
-
-void GStreamerMSEMediaPlayerClient::cancelParkedNeedData(AttachedSource &source)
-{
-    if (source.m_parkedNeedData)
-    {
-        source.m_parkedNeedData->cancelled = true;
-        clearParkedNeedData(source);
+                                                                      requestId, this, source.m_requestPark.request()));
     }
 }
 
@@ -1545,35 +1511,11 @@ void BufferPuller::stop()
 }
 
 bool BufferPuller::requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                                     GStreamerMSEMediaPlayerClient *player,
-                                     std::shared_ptr<ParkedNeedDataRequest> &parkedRequest)
+                                     GStreamerMSEMediaPlayerClient *player, PullModeRequestPark &requestPark)
 {
     auto message = std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId, m_rialtoSink,
-                                                       m_bufferParser, player, m_delegate, parkedRequest);
-    if (parkedRequest)
-    {
-        const auto availability = m_delegate->prepareVideoPull(
-            [queue = std::weak_ptr<IMessageQueue>{m_queue}, message, request = parkedRequest]()
-            {
-                if (request->cancelled)
-                    return;
-                if (auto pullerQueue = queue.lock())
-                {
-                    if (!pullerQueue->postMessage(message))
-                        request->cancelled = true;
-                }
-            },
-            std::shared_ptr<std::atomic<bool>>(parkedRequest, &parkedRequest->cancelled));
-
-        if (availability == VideoPullAvailability::PARKED)
-            return true;
-        if (availability == VideoPullAvailability::ORDINARY)
-        {
-            message->clearParkedRequest();
-            parkedRequest.reset();
-        }
-    }
-    return m_queue->postMessage(message);
+                                                       m_bufferParser, player, m_delegate, requestPark.request());
+    return requestPark.postPull(m_queue, *m_delegate, message);
 }
 
 HaveDataMessage::HaveDataMessage(firebolt::rialto::MediaSourceStatus status, int sourceId,
@@ -1595,8 +1537,8 @@ void HaveDataMessage::handle()
         return;
     }
 
-    if (m_parkedRequest &&
-        (m_player->m_stoppingParkedRequests || !m_player->completeParkedNeedData(sourceIt->second, m_parkedRequest)))
+    if (m_parkedRequest && (m_player->m_stoppingParkedRequests ||
+                            !sourceIt->second.m_requestPark.complete(*sourceIt->second.m_delegate, m_parkedRequest)))
         return;
 
     m_player->m_clientBackend->haveData(m_status, m_needDataRequestId);
@@ -1640,24 +1582,7 @@ void PullBufferMessage::handle()
     bool isNoSpace{false};
     unsigned int addedSegments = 0;
 
-    // Consumed data stays consumed if cancellation prevents the IPC completion.
-    struct ParkedPullProgress
-    {
-        FlushAndDataSynchronizer &synchronizer;
-        std::optional<FlushAndDataSynchronizer::ProgressToken> token;
-        bool consumed{false};
-
-        void publish()
-        {
-            if (token && consumed)
-            {
-                synchronizer.notifyDataPushed(*token);
-                token.reset();
-            }
-        }
-
-        ~ParkedPullProgress() { publish(); }
-    } progress{m_player->m_flushAndDataSynchronizer, m_parkedRequest ? m_parkedRequest->progressToken : std::nullopt};
+    ParkedPullProgress progress{m_player->m_flushAndDataSynchronizer, m_parkedRequest};
 
     for (unsigned int frame = 0; frame < m_frameCount; ++frame)
     {
@@ -1675,7 +1600,7 @@ void PullBufferMessage::handle()
             if (delegate->isEos())
             {
                 isEos = true;
-                progress.consumed = true;
+                progress.markConsumed();
             }
             else
             {
@@ -1732,7 +1657,7 @@ void PullBufferMessage::handle()
         if (!popSample(*delegate, sample))
             return;
         addedSegments++;
-        progress.consumed = true;
+        progress.markConsumed();
     }
 
     if (isCancelled())
