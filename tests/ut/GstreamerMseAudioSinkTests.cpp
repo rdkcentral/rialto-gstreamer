@@ -639,10 +639,27 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldWarnWhenParsingAudioFadeStringWithOneVa
     const gchar *kPartialFadeConfig{"50"};
     gdouble targetVolume{0.5};
 
-    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kDefaultVolumeDuration, kDefaultEaseType))
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kMinAudioFadeDurationMs, kDefaultEaseType))
         .WillOnce(Return(true));
 
     g_object_set(textContext.m_sink, "audio-fade", kPartialFadeConfig, nullptr);
+
+    setNullState(textContext.m_pipeline, textContext.m_sourceId);
+    gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendOneMsFadeWhenAudioFadeDurationIsZero)
+{
+    TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
+
+    const gchar *kZeroDurationFadeConfig{"50,0,L"};
+    gdouble targetVolume{0.5};
+
+    EXPECT_CALL(m_mediaPipelineMock,
+                setVolume(targetVolume, kMinAudioFadeDurationMs, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+
+    g_object_set(textContext.m_sink, "audio-fade", kZeroDurationFadeConfig, nullptr);
 
     setNullState(textContext.m_pipeline, textContext.m_sourceId);
     gst_object_unref(textContext.m_pipeline);
@@ -1355,6 +1372,21 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldSetAsyncProperty)
 
     setNullState(textContext.m_pipeline, textContext.m_sourceId);
     gst_object_unref(textContext.m_pipeline);
+}
+
+TEST_F(GstreamerMseAudioSinkTests, ShouldSetAndGetMetricSubscriptionPropertyBeforeAttach)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+
+    constexpr guint kFlags{static_cast<guint>((1U << 0) | (1U << 6))};
+    g_object_set(audioSink, "metric-subscription", kFlags, nullptr);
+
+    guint flags{0};
+    g_object_get(audioSink, "metric-subscription", &flags, nullptr);
+    EXPECT_EQ(flags, kFlags);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
 }
 
 TEST_F(GstreamerMseAudioSinkTests, ShouldFailToSetWebAudioPropertyWhenSinkIsAboveNullState)

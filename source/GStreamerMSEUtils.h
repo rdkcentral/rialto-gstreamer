@@ -41,4 +41,6 @@ std::shared_ptr<firebolt::rialto::CodecData> get_codec_data(const GstStructure *
 firebolt::rialto::SegmentAlignment get_segment_alignment(const GstStructure *s);
 bool get_dv_profile(const GstStructure *s, uint32_t &dvProfile);
 firebolt::rialto::StreamFormat get_stream_format(const GstStructure *structure);
+GType get_metric_subscription_flags_type();
+std::vector<firebolt::rialto::MetricType> get_metric_types_from_flags(guint flags);
 #endif // GSTREAMERMSEUTILS_H

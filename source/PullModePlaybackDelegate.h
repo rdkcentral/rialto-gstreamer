@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <vector>
 
 class PullModePlaybackDelegate : public IPullModePlaybackDelegate,
                                  public firebolt::rialto::IControlClient,
@@ -106,9 +107,12 @@ protected:
     bool m_isSinglePathStream{false};
     int32_t m_numOfStreams{1};
     std::atomic<bool> m_hasDrm{true};
+    std::atomic<bool> m_reportOutputProtection{false};
     std::atomic<bool> m_isAsync{false};
     bool m_enableLastSample{false};
     GstBuffer *m_lastBuffer{nullptr};
+    std::mutex m_metricSubscriptionMutex;
+    std::optional<guint> m_queuedMetricSubscription{};
     firebolt::rialto::PlaybackState m_serverPlaybackState{firebolt::rialto::PlaybackState::UNKNOWN};
     firebolt::rialto::MediaSourceType m_mediaSourceType{firebolt::rialto::MediaSourceType::UNKNOWN};
     guint32 m_lastInstantRateChangeSeqnum{GST_SEQNUM_INVALID};
