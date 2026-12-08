@@ -3611,6 +3611,54 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostErrorWhenCommitFailsWithCap
     gst_object_unref(videoSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotChangeCaptureFromErrorHandlerAfterFailedCommit)
+{
+    const auto kCapture{createCapture()};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(false));
+    // a bus sync handler reacting to the error must not be able to replace or clear the committed capture
+    EXPECT_CALL(*m_delegateMock, handleError(testing::HasSubstr("video frame capture"), _))
+        .WillOnce(testing::Invoke(
+            [&](const std::string &, gint)
+            {
+                EXPECT_FALSE(m_sut->setVideoFrameCapture(nullptr));
+                EXPECT_FALSE(m_sut->setVideoFrameCapture(createCapture()));
+            }));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotChangeCaptureFromCallbackWhileAttaching)
+{
+    const auto kCapture{createCapture()};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture))
+        .WillOnce(testing::Invoke(
+            [&](const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &)
+            {
+                EXPECT_FALSE(m_sut->setVideoFrameCapture(nullptr));
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotAttachCaptureThatWasClearedBeforeCommit)
 {
     expectCallInEventLoop();

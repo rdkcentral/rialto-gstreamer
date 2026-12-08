@@ -18,8 +18,12 @@
 
 #define USE_GLIB 1
 
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <tuple>
+#include <vector>
 
 #include <gst/gst.h>
 
@@ -83,30 +87,50 @@ void storeValue(std::map<IPlaybackDelegate::Property, GValue> &map, const IPlayb
 
 void rialto_mse_base_sink_initialise_delegate(RialtoMSEBaseSink *sink, const std::shared_ptr<IPlaybackDelegate> &delegate)
 {
-    // Replay queued values before publishing the delegate. Setters arriving meanwhile still see no delegate and
-    // queue their value, so the loop drains them in order; publishing happens atomically with an empty queue.
+    // Queued values stay in m_queuedProperties, so getters keep seeing them, until the delegate is published.
+    // Setters arriving meanwhile still see no delegate and queue a newer version, which the loop then replays,
+    // so a replay never overtakes a newer value and the delegate is published only once nothing is left to replay.
     std::map<IPlaybackDelegate::Property, GValue> replayStores;
+    std::map<IPlaybackDelegate::Property, std::uint64_t> replayed;
     while (true)
     {
-        std::map<IPlaybackDelegate::Property, GValue> queuedProperties;
+        std::vector<std::tuple<IPlaybackDelegate::Property, std::uint64_t, GValue>> batch;
         {
             std::unique_lock lock{sink->priv->m_sinkMutex};
-            queuedProperties.swap(sink->priv->m_queuedProperties);
-            if (queuedProperties.empty())
+            for (auto &[type, queued] : sink->priv->m_queuedProperties)
             {
+                const std::uint64_t kVersion{sink->priv->m_queuedVersions[type]};
+                const auto kDone = replayed.find(type);
+                if (kDone != replayed.end() && kDone->second == kVersion)
+                    continue;
+                GValue copy = G_VALUE_INIT;
+                g_value_init(&copy, G_VALUE_TYPE(&queued));
+                g_value_copy(&queued, &copy);
+                batch.emplace_back(type, kVersion, copy);
+            }
+            if (batch.empty())
+            {
+                for (auto &[type, queued] : sink->priv->m_queuedProperties)
+                {
+                    g_value_unset(&queued);
+                }
+                sink->priv->m_queuedProperties.clear();
+                sink->priv->m_queuedVersions.clear();
                 for (auto &[type, value] : replayStores)
                 {
                     sink->priv->m_queuedProperties[type] = value;
+                    sink->priv->m_queuedVersions[type] = ++sink->priv->m_queuedVersionCounter;
                 }
                 sink->priv->m_delegate = delegate;
                 return;
             }
         }
         g_replayStores = &replayStores;
-        for (auto &[type, value] : queuedProperties)
+        for (auto &[type, version, value] : batch)
         {
             delegate->setProperty(type, &value);
             g_value_unset(&value);
+            replayed[type] = version;
         }
         g_replayStores = nullptr;
     }
@@ -225,6 +249,7 @@ void rialto_mse_base_sink_handle_set_property(RialtoMSEBaseSink *sink, const IPl
         if (!delegate)
         {
             storeValue(sink->priv->m_queuedProperties, property, value);
+            sink->priv->m_queuedVersions[property] = ++sink->priv->m_queuedVersionCounter;
             return;
         }
     }
@@ -241,6 +266,7 @@ void rialto_mse_base_sink_store_property(RialtoMSEBaseSink *sink, const IPlaybac
     }
     std::unique_lock lock{sink->priv->m_sinkMutex};
     storeValue(sink->priv->m_queuedProperties, property, value);
+    sink->priv->m_queuedVersions[property] = ++sink->priv->m_queuedVersionCounter;
 }
 
 static void rialto_mse_base_sink_get_property(GObject *object, guint propId, GValue *value, GParamSpec *pspec)

@@ -417,6 +417,7 @@ private:
     bool m_wasAllSourcesAttachedSent = false;
     std::shared_ptr<firebolt::rialto::IVideoFrameCapture> m_videoFrameCapture; // event loop only
     bool m_videoFrameCaptureFailed = false;                                    // event loop only
+    bool m_videoFrameCaptureFrozen = false; // event loop only; set while the capture is attached and committed
     bool m_isStopping = false;
     int32_t m_audioStreams;
     int32_t m_videoStreams;

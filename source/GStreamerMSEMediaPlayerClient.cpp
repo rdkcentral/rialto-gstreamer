@@ -880,11 +880,17 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
 
     if (!m_wasAllSourcesAttachedSent && !m_videoFrameCaptureFailed && areAllStreamsAttached())
     {
+        // From here the capture can no longer change (see setVideoFrameCapture), so reentrant backend callbacks
+        // can't alter what is attached and committed. A stable snapshot is used for both steps.
+        m_videoFrameCaptureFrozen = true;
+        const auto kCapture = m_videoFrameCapture;
+
         // a capture is attached first, on this loop, so it is always in place before commit
-        if (m_videoFrameCapture && !m_clientBackend->attachVideoFrameCapture(m_videoFrameCapture))
+        if (kCapture && !m_clientBackend->attachVideoFrameCapture(kCapture))
         {
             GST_ERROR("Rialto refused the video frame capture; not committing the pipeline");
             m_videoFrameCaptureFailed = true;
+            m_videoFrameCaptureFrozen = false;
             postVideoFrameCaptureError("Rialto refused the video frame capture");
             return;
         }
@@ -892,14 +898,15 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
         // RialtoServer doesn't support dynamic source attachment.
         // It means that when we notify that all sources were attached, we cannot add any more sources in the current session
         GST_INFO("All sources attached");
+        // marked before the call, so an error handler reacting to a failed commit can't change the capture
+        m_wasAllSourcesAttachedSent = true;
         const bool kCommitted = m_clientBackend->allSourcesAttached();
-        if (!kCommitted && m_videoFrameCapture)
+        if (!kCommitted && kCapture)
         {
             // with a capture, commit also sets up the capture path; failing it means no video at all
             GST_ERROR("allSourcesAttached failed with a video frame capture attached");
             postVideoFrameCaptureError("Rialto could not start video frame capture");
         }
-        m_wasAllSourcesAttachedSent = true;
         m_clientState = ClientState::READY;
 
         // In playbin3 streams, confirmation about number of available sources comes after attaching the source,
@@ -1099,7 +1106,7 @@ bool GStreamerMSEMediaPlayerClient::setVideoFrameCapture(const std::shared_ptr<f
         [&]()
         {
             // the same flag as commit, on the same loop: a capture is either attached at commit or refused
-            if (!m_wasAllSourcesAttachedSent)
+            if (!m_wasAllSourcesAttachedSent && !m_videoFrameCaptureFrozen)
             {
                 m_videoFrameCapture = capture;
                 accepted = true;

@@ -69,3 +69,18 @@ While a capture is set, the sink SHALL NOT call `setVideoWindow()`. The rectangl
 - **WHEN** a rectangle is stored during capture and capture is cleared before commit
 - **THEN** the stored rectangle is applied, or queued until the client connects
 - **AND** no additional rectangle setter is required
+
+### Requirement: Capture and queued settings are applied consistently
+The capture SHALL be frozen from the start of its attachment until commit has completed, and queued or live settings SHALL reach the backend in the order they were accepted.
+
+#### Scenario: Capture changed while committing
+- **WHEN** a callback or error handler tries to change the capture during attachment or after a failed commit
+- **THEN** the change is refused and the committed capture is unchanged
+
+#### Scenario: Setter races client connection
+- **WHEN** a setting is applied while the client connects during READY to PAUSED
+- **THEN** it is either applied through the backend event loop or queued before the queue is drained, never left queued
+
+#### Scenario: Reading a queued capture during NULL to READY
+- **WHEN** the capture is read while queued values are replayed into a new delegate
+- **THEN** the retained capture is returned, never null
