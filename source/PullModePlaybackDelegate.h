@@ -26,6 +26,7 @@
 
 #include "ControlBackendInterface.h"
 #include "MediaPlayerManager.h"
+#include "PullModeRequestPark.h"
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -62,6 +63,10 @@ public:
     GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     GstRefSample getFrontSample() const override;
     void popSample() override;
+    bool popSampleIfActive(const GstRefSample &sample, const std::atomic<bool> &cancelled) override;
+    VideoPullAvailability prepareVideoPull(std::function<void()> wake,
+                                           std::weak_ptr<std::atomic<bool>> cancelled) override;
+    void clearParkedPull() override;
     bool isEos() const override;
     void lostState() override;
     bool isReadyToSendData() const override;
@@ -83,7 +88,12 @@ private:
     GstSample *getLastSample() const;
     void setLastBuffer(GstBuffer *buffer);
 
+    bool m_parkImmediateOutput{false};
+    ParkedPullWakeup m_parkedPullWakeup;
+    void popSampleUnlocked();
+
 protected:
+    void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
     GstSegment m_lastSegment{};

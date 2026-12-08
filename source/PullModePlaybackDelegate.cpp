@@ -100,6 +100,7 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
+    m_parkedPullWakeup.cancel();
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
     {
@@ -739,6 +740,7 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
+        m_parkedPullWakeup.wake();
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
         if (client)
         {
@@ -988,7 +990,10 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
 
     GstSample *sample = gst_sample_new(buffer, m_caps, &m_lastSegment, nullptr);
     if (sample)
+    {
         m_samples.push(sample);
+        m_parkedPullWakeup.wake();
+    }
     else
         GST_ERROR_OBJECT(m_sink, "Failed to create a sample");
 
@@ -1003,6 +1008,35 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     gst_buffer_unref(buffer);
 
     return GST_FLOW_OK;
+}
+
+VideoPullAvailability PullModePlaybackDelegate::prepareVideoPull(std::function<void()> wake,
+                                                                 std::weak_ptr<std::atomic<bool>> cancelled)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    if (!m_parkImmediateOutput || m_isServerFlushOngoing || m_isSinkFlushOngoing)
+        return VideoPullAvailability::ORDINARY;
+
+    m_parkedPullWakeup.trackCancellation(std::move(cancelled));
+    if (m_isEos || !m_segmentSet || !m_samples.empty())
+        return VideoPullAvailability::READY;
+
+    m_parkedPullWakeup.arm(std::move(wake));
+    return VideoPullAvailability::PARKED;
+}
+
+void PullModePlaybackDelegate::clearParkedPull()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_parkedPullWakeup.clear();
+}
+
+void PullModePlaybackDelegate::setParkImmediateOutput(bool immediateOutput)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_parkImmediateOutput = immediateOutput;
+    if (!immediateOutput)
+        m_parkedPullWakeup.wake();
 }
 
 GstRefSample PullModePlaybackDelegate::getFrontSample() const
@@ -1029,6 +1063,20 @@ GstRefSample PullModePlaybackDelegate::getFrontSample() const
 void PullModePlaybackDelegate::popSample()
 {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
+    popSampleUnlocked();
+}
+
+bool PullModePlaybackDelegate::popSampleIfActive(const GstRefSample &sample, const std::atomic<bool> &cancelled)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    if (cancelled || m_samples.empty() || m_samples.front() != sample.get())
+        return false;
+    popSampleUnlocked();
+    return true;
+}
+
+void PullModePlaybackDelegate::popSampleUnlocked()
+{
     if (!m_samples.empty())
     {
         gst_sample_unref(m_samples.front());
