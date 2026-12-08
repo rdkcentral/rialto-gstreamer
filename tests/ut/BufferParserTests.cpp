@@ -135,7 +135,7 @@ TEST_F(BufferParserTests, ShouldParseAudioBufferCenc)
 
 TEST_F(BufferParserTests, ShouldPreserveExactBufferFlagMask)
 {
-    constexpr uint32_t kCustomHighBitFlag{GST_MINI_OBJECT_FLAG_LAST << 10};
+    constexpr uint32_t kCustomHighBitFlag{uint32_t{1} << 24};
     GST_BUFFER_FLAG_SET(m_buffer, GST_BUFFER_FLAG_DELTA_UNIT | GST_BUFFER_FLAG_DISCONT | kCustomHighBitFlag);
     const uint32_t expectedFlags{GST_BUFFER_FLAGS(m_buffer)};
     ASSERT_NE(expectedFlags & kCustomHighBitFlag, 0u);
