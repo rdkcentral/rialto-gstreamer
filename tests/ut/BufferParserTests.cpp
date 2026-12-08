@@ -133,6 +133,23 @@ TEST_F(BufferParserTests, ShouldParseAudioBufferCenc)
     gst_caps_unref(caps);
 }
 
+TEST_F(BufferParserTests, ShouldPreserveExactBufferFlagMask)
+{
+    constexpr uint32_t kCustomHighBitFlag{GST_MINI_OBJECT_FLAG_LAST << 10};
+    GST_BUFFER_FLAG_SET(m_buffer, GST_BUFFER_FLAG_DELTA_UNIT | GST_BUFFER_FLAG_DISCONT | kCustomHighBitFlag);
+    const uint32_t expectedFlags{GST_BUFFER_FLAGS(m_buffer)};
+    ASSERT_NE(expectedFlags & kCustomHighBitFlag, 0u);
+
+    AudioBufferParser parser;
+    GstCaps *caps = gst_caps_new_simple("application/x-cenc", "rate", G_TYPE_INT, kRate, "channels", G_TYPE_INT,
+                                        kChannels, nullptr);
+    GstRefSample sample = buildSample(caps);
+    auto segment = parser.parseBuffer(sample, m_buffer, m_mapInfo, kStreamId);
+    ASSERT_TRUE(segment);
+    EXPECT_EQ(segment->getBufferFlags(), expectedFlags);
+    gst_caps_unref(caps);
+}
+
 TEST_F(BufferParserTests, ShouldParseAudioBufferWebm)
 {
     AudioBufferParser parser;
