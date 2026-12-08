@@ -55,6 +55,7 @@ enum
     PROP_USE_BUFFERING,
     PROP_ASYNC,
     PROP_WEBAUDIO,
+    PROP_METRIC_SUBSCRIPTION,
     PROP_LAST
 };
 
@@ -106,6 +107,12 @@ static void rialto_mse_audio_sink_get_property(GObject *object, guint propId, GV
     RialtoMSEBaseSink *sink = RIALTO_MSE_BASE_SINK(object);
     switch (propId)
     {
+    case PROP_METRIC_SUBSCRIPTION:
+    {
+        g_value_set_flags(value, 0); // Set default value
+        rialto_mse_base_sink_handle_get_property(sink, IPlaybackDelegate::Property::MetricSubscription, value);
+        break;
+    }
     case PROP_VOLUME:
     {
         g_value_set_double(value, kDefaultVolume);
@@ -227,6 +234,11 @@ static void rialto_mse_audio_sink_set_property(GObject *object, guint propId, co
         rialto_mse_base_sink_handle_set_property(sink, IPlaybackDelegate::Property::Async, value);
         break;
     }
+    case PROP_METRIC_SUBSCRIPTION:
+    {
+        rialto_mse_base_sink_handle_set_property(sink, IPlaybackDelegate::Property::MetricSubscription, value);
+        break;
+    }
     case PROP_WEBAUDIO:
     {
         if (GST_STATE(sink) > GST_STATE_NULL)
@@ -297,6 +309,10 @@ static void rialto_mse_audio_sink_class_init(RialtoMSEAudioSinkClass *klass)
                                     g_param_spec_boolean("web-audio",
                                                          "Webaudio mode", "Enable webaudio mode. Property should be set before NULL->READY transition",
                                                          FALSE, G_PARAM_READWRITE));
+    g_object_class_install_property(gobjectClass, PROP_METRIC_SUBSCRIPTION,
+                                    g_param_spec_flags("metric-subscription", "Metric subscription",
+                                                       "Metric types to report (replaces the current subscription)",
+                                                       get_metric_subscription_flags_type(), 0, G_PARAM_READWRITE));
 
     g_object_class_install_property(gobjectClass, PROP_LIMIT_BUFFERING_MS,
                                     g_param_spec_uint("limit-buffering-ms", "limit buffering ms",
