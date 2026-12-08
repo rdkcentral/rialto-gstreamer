@@ -53,6 +53,15 @@ When a capture is set, the sink SHALL call `attachVideoFrameCapture()` with it b
 #### Scenario: Commit fails with a capture
 - **WHEN** `allSourcesAttached()` returns `false` with a capture attached
 - **THEN** an error is posted on the sink
+- **AND** the client does not enter READY or send a pause command for the failed commit
+
+#### Scenario: Attachment callback requests commit again
+- **WHEN** an attachment callback synchronously requests another commit
+- **THEN** the in-progress attachment is not entered again and commit is sent only once
+
+#### Scenario: Error handler detaches sources
+- **WHEN** a capture error handler synchronously detaches sources
+- **THEN** error notification uses a snapshot of the video delegates and retains their sinks until notification completes
 
 #### Scenario: No capture set
 - **WHEN** no capture is set

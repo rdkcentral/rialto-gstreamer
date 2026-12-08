@@ -878,7 +878,8 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
         return;
     }
 
-    if (!m_wasAllSourcesAttachedSent && !m_videoFrameCaptureFailed && areAllStreamsAttached())
+    if (!m_wasAllSourcesAttachedSent && !m_videoFrameCaptureFailed && !m_videoFrameCaptureFrozen &&
+        areAllStreamsAttached())
     {
         // From here the capture can no longer change (see setVideoFrameCapture), so reentrant backend callbacks
         // can't alter what is attached and committed. A stable snapshot is used for both steps.
@@ -905,7 +906,9 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
         {
             // with a capture, commit also sets up the capture path; failing it means no video at all
             GST_ERROR("allSourcesAttached failed with a video frame capture attached");
+            m_videoFrameCaptureFailed = true;
             postVideoFrameCaptureError("Rialto could not start video frame capture");
+            return;
         }
         m_clientState = ClientState::READY;
 
@@ -922,13 +925,21 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
 
 void GStreamerMSEMediaPlayerClient::postVideoFrameCaptureError(const std::string &message)
 {
-    // the capture belongs to the video sink, so the error is posted there
+    using SinkRef = std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)>;
+    std::vector<std::pair<SinkRef, std::shared_ptr<IPullModePlaybackDelegate>>> targets;
     for (const auto &source : m_attachedSources)
     {
         if (source.second.getType() == firebolt::rialto::MediaSourceType::VIDEO && source.second.m_delegate)
         {
-            source.second.m_delegate->handleError(message);
+            targets.emplace_back(SinkRef{static_cast<RialtoMSEBaseSink *>(gst_object_ref(source.second.m_rialtoSink)),
+                                         &gst_object_unref},
+                                 source.second.m_delegate);
         }
+    }
+    // Error handlers can synchronously detach sources and release their sinks.
+    for (const auto &target : targets)
+    {
+        target.second->handleError(message);
     }
 }
 
