@@ -36,6 +36,7 @@ add_library(
         ${CMAKE_SOURCE_DIR}/source/MessageQueue.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModeAudioPlaybackDelegate.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModePlaybackDelegate.cpp
+        ${CMAKE_SOURCE_DIR}/source/PullModeRequestPark.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModeSubtitlePlaybackDelegate.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModeVideoPlaybackDelegate.cpp
         ${CMAKE_SOURCE_DIR}/source/PushModeAudioPlaybackDelegate.cpp
