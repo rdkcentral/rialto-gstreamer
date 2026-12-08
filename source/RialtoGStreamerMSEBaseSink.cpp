@@ -62,17 +62,54 @@ enum
 
 static guint g_signals[SIGNAL_LAST] = {0};
 
+namespace
+{
+// Set while the current thread replays queued values; stores made by the delegate itself during replay
+// (e.g. the persisted capture) go here instead of re-triggering the replay loop.
+thread_local std::map<IPlaybackDelegate::Property, GValue> *g_replayStores{nullptr};
+
+void storeValue(std::map<IPlaybackDelegate::Property, GValue> &map, const IPlaybackDelegate::Property &property,
+                const GValue *value)
+{
+    GValue &stored = map[property];
+    if (G_IS_VALUE(&stored))
+    {
+        g_value_unset(&stored);
+    }
+    g_value_init(&stored, G_VALUE_TYPE(value));
+    g_value_copy(value, &stored);
+}
+} // namespace
+
 void rialto_mse_base_sink_initialise_delegate(RialtoMSEBaseSink *sink, const std::shared_ptr<IPlaybackDelegate> &delegate)
 {
-    std::unique_lock lock{sink->priv->m_sinkMutex};
-    sink->priv->m_delegate = delegate;
-
-    for (auto &[type, value] : sink->priv->m_queuedProperties)
+    // Replay queued values before publishing the delegate. Setters arriving meanwhile still see no delegate and
+    // queue their value, so the loop drains them in order; publishing happens atomically with an empty queue.
+    std::map<IPlaybackDelegate::Property, GValue> replayStores;
+    while (true)
     {
-        delegate->setProperty(type, &value);
-        g_value_unset(&value);
+        std::map<IPlaybackDelegate::Property, GValue> queuedProperties;
+        {
+            std::unique_lock lock{sink->priv->m_sinkMutex};
+            queuedProperties.swap(sink->priv->m_queuedProperties);
+            if (queuedProperties.empty())
+            {
+                for (auto &[type, value] : replayStores)
+                {
+                    sink->priv->m_queuedProperties[type] = value;
+                }
+                sink->priv->m_delegate = delegate;
+                return;
+            }
+        }
+        g_replayStores = &replayStores;
+        for (auto &[type, value] : queuedProperties)
+        {
+            delegate->setProperty(type, &value);
+            g_value_unset(&value);
+        }
+        g_replayStores = nullptr;
     }
-    sink->priv->m_queuedProperties.clear();
 }
 
 static std::shared_ptr<IPlaybackDelegate> rialto_mse_base_sink_get_delegate(RialtoMSEBaseSink *sink)
@@ -141,6 +178,7 @@ static GstStateChangeReturn rialto_mse_base_sink_change_state(GstElement *elemen
         {
             if (GST_STATE_CHANGE_READY_TO_NULL == transition)
             {
+                std::unique_lock lock{sink->priv->m_sinkMutex};
                 sink->priv->m_delegate.reset();
             }
             GstStateChangeReturn result = GST_ELEMENT_CLASS(parent_class)->change_state(element, transition);
@@ -179,21 +217,30 @@ void rialto_mse_base_sink_handle_get_property(RialtoMSEBaseSink *sink, const IPl
 void rialto_mse_base_sink_handle_set_property(RialtoMSEBaseSink *sink, const IPlaybackDelegate::Property &property,
                                               const GValue *value)
 {
-    if (auto delegate = rialto_mse_base_sink_get_delegate(sink))
+    std::shared_ptr<IPlaybackDelegate> delegate;
     {
-        delegate->setProperty(property, value);
-    }
-    else
-    {
+        // Check and queue under one lock so a value can't be queued after the delegate was published.
         std::unique_lock lock{sink->priv->m_sinkMutex};
-        if (sink->priv->m_queuedProperties.find(property) != sink->priv->m_queuedProperties.end())
+        delegate = sink->priv->m_delegate;
+        if (!delegate)
         {
-            g_value_unset(&sink->priv->m_queuedProperties[property]);
+            storeValue(sink->priv->m_queuedProperties, property, value);
+            return;
         }
-        sink->priv->m_queuedProperties[property] = G_VALUE_INIT;
-        g_value_init(&(sink->priv->m_queuedProperties[property]), G_VALUE_TYPE(value));
-        g_value_copy(value, &(sink->priv->m_queuedProperties[property]));
     }
+    delegate->setProperty(property, value);
+}
+
+void rialto_mse_base_sink_store_property(RialtoMSEBaseSink *sink, const IPlaybackDelegate::Property &property,
+                                         const GValue *value)
+{
+    if (g_replayStores)
+    {
+        storeValue(*g_replayStores, property, value);
+        return;
+    }
+    std::unique_lock lock{sink->priv->m_sinkMutex};
+    storeValue(sink->priv->m_queuedProperties, property, value);
 }
 
 static void rialto_mse_base_sink_get_property(GObject *object, guint propId, GValue *value, GParamSpec *pspec)

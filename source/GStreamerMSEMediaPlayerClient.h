@@ -361,6 +361,8 @@ public:
      * @retval false, changing nothing, once allSourcesAttached() was sent.
      */
     bool setVideoFrameCapture(const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture);
+    // Serialize delegate bookkeeping with backend updates, including reentrant backend callbacks.
+    void updateVideoProperties(const std::function<void()> &update);
     std::string getVideoRectangle();
 
     bool handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo);

@@ -1084,6 +1084,14 @@ void GStreamerMSEMediaPlayerClient::setVideoRectangle(const std::string &rectang
         });
 }
 
+void GStreamerMSEMediaPlayerClient::updateVideoProperties(const std::function<void()> &update)
+{
+    if (!m_backendQueue->callInEventLoop(update))
+    {
+        GST_ERROR("Cannot update video properties: backend queue is stopped");
+    }
+}
+
 bool GStreamerMSEMediaPlayerClient::setVideoFrameCapture(const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture)
 {
     bool accepted{false};

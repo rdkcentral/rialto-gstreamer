@@ -17,6 +17,11 @@ The Rialto MSE video sink SHALL provide a writable `video-frame-capture` propert
 - **WHEN** the sink is disposed
 - **THEN** it drops its reference, and the capture is destroyed only if no other reference remains
 
+#### Scenario: Sink restarted
+- **WHEN** the same sink transitions through NULL and back to READY without clearing the property
+- **THEN** the capture remains readable and is attached again before the next commit
+- **AND** clearing the property in NULL releases the retained reference
+
 ### Requirement: Property accepted only before commit
 The sink SHALL accept the property, including clearing it with null, only before its pipeline has sent `allSourcesAttached()`. After that, setting the property SHALL be rejected with a GStreamer warning and SHALL NOT change the value or call Rialto.
 
@@ -27,6 +32,12 @@ The sink SHALL accept the property, including clearing it with null, only before
 #### Scenario: Cleared before commit
 - **WHEN** the property is set and then set to null before commit
 - **THEN** no capture is attached at commit
+
+#### Scenario: Concurrent updates
+- **WHEN** multiple threads update the capture or rectangle properties
+- **THEN** accepted capture updates and property bookkeeping are serialized on the backend event loop
+- **AND** the capture reported by the property matches the capture used at commit
+- **AND** synchronous backend callbacks can read or update these properties without deadlocking
 
 ### Requirement: Attach before commit
 When a capture is set, the sink SHALL call `attachVideoFrameCapture()` with it before sending `allSourcesAttached()`. If attaching fails, the sink SHALL post a GStreamer error and SHALL NOT send `allSourcesAttached()`. If `allSourcesAttached()` fails while a capture is attached, the sink SHALL post a GStreamer error.
@@ -53,3 +64,8 @@ While a capture is set, the sink SHALL NOT call `setVideoWindow()`. The rectangl
 #### Scenario: Rectangle set during capture
 - **WHEN** the rectangle property is set on a sink that has a capture
 - **THEN** the value is stored and readable, and `setVideoWindow()` is not called
+
+#### Scenario: Capture cleared after a rectangle update
+- **WHEN** a rectangle is stored during capture and capture is cleared before commit
+- **THEN** the stored rectangle is applied, or queued until the client connects
+- **AND** no additional rectangle setter is required
