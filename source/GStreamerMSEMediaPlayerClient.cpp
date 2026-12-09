@@ -823,6 +823,19 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
         {
             result = m_clientBackend->attachSource(source);
 
+            if (source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+            {
+                if (!result)
+                {
+                    m_failedSubtitleSinks.insert(rialtoSink);
+                }
+                else if (m_failedSubtitleSinks.erase(rialtoSink) == 0 && !m_failedSubtitleSinks.empty())
+                {
+                    // A different sink succeeded, so it replaces one failed subtitle.
+                    m_failedSubtitleSinks.erase(m_failedSubtitleSinks.begin());
+                }
+            }
+
             if (result)
             {
                 std::shared_ptr<BufferParser> bufferParser;
@@ -898,11 +911,13 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
     }
 }
 
-void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
+void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink)
 {
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            if (sink)
+                m_failedSubtitleSinks.erase(sink);
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
                 sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
@@ -1307,8 +1322,12 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
-    return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources == m_subtitleStreams;
+    // A failed subtitle sink must not block startup; audio and video stay strictly required.
+    const bool subtitlesAccountedFor = m_subtitleStreams != UNKNOWN_STREAMS_NUMBER &&
+                                       attachedSubtitleSources + static_cast<int32_t>(m_failedSubtitleSinks.size()) >=
+                                           m_subtitleStreams;
+
+    return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams && subtitlesAccountedFor;
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)
