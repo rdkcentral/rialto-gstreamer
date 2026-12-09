@@ -136,7 +136,11 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                         GST_ERROR_OBJECT(m_sink, "Failed to play recovered SUBTITLE source");
                     }
                 }
-                else if (GST_STATE(m_sink) != GST_STATE_PAUSED || GST_STATE_NEXT(m_sink) != GST_STATE_VOID_PENDING)
+                else if (GST_STATE(m_sink) == GST_STATE_PAUSED && GST_STATE_NEXT(m_sink) == GST_STATE_VOID_PENDING)
+                {
+                    client->synchronizeSourceToPaused(m_sourceId);
+                }
+                else
                 {
                     const StateChangeResult result{client->pause(m_sourceId)};
                     if (result == StateChangeResult::NOT_ATTACHED)
