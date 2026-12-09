@@ -1315,6 +1315,12 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
+    if (m_audioStreams == UNKNOWN_STREAMS_NUMBER || m_videoStreams == UNKNOWN_STREAMS_NUMBER ||
+        m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
+    {
+        return false;
+    }
+
     if (m_subtitleStreams == 0)
     {
         return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams;

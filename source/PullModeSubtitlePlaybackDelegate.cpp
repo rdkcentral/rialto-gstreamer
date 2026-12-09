@@ -130,11 +130,19 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 // Synchronize a successful retry with the sink state committed while attachment was failing.
                 if (GST_STATE(m_sink) == GST_STATE_PLAYING || GST_STATE_NEXT(m_sink) == GST_STATE_PLAYING)
                 {
-                    client->play(m_sourceId);
+                    const StateChangeResult result{client->play(m_sourceId)};
+                    if (result == StateChangeResult::NOT_ATTACHED)
+                    {
+                        GST_ERROR_OBJECT(m_sink, "Failed to play recovered SUBTITLE source");
+                    }
                 }
                 else if (GST_STATE(m_sink) != GST_STATE_PAUSED || GST_STATE_NEXT(m_sink) != GST_STATE_VOID_PENDING)
                 {
-                    client->pause(m_sourceId);
+                    const StateChangeResult result{client->pause(m_sourceId)};
+                    if (result == StateChangeResult::NOT_ATTACHED)
+                    {
+                        GST_ERROR_OBJECT(m_sink, "Failed to pause recovered SUBTITLE source");
+                    }
                 }
             }
         }
