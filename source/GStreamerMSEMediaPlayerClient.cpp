@@ -989,12 +989,27 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
 
 void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
 {
+    removeSource(sourceId, nullptr);
+}
+
+void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, RialtoMSEBaseSink *rialtoSink)
+{
     m_backendQueue->callInEventLoop(
         [&]()
         {
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
+            {
                 sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
+                if (!rialtoSink)
+                {
+                    rialtoSink = sourceIt->second.m_rialtoSink;
+                }
+            }
+            if (rialtoSink)
+            {
+                m_failedSubtitleSinks.erase(rialtoSink);
+            }
             if (!m_clientBackend->removeSource(sourceId))
             {
                 GST_WARNING("Remove source %d failed", sourceId);
