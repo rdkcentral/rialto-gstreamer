@@ -824,7 +824,11 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
             result = m_clientBackend->attachSource(source);
             if (!result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
             {
-                ++m_failedSubtitleAttachments;
+                m_failedSubtitleSinks.insert(rialtoSink);
+            }
+            else if (result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+            {
+                m_failedSubtitleSinks.erase(rialtoSink);
             }
 
             if (result)
@@ -1312,7 +1316,7 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
     }
 
     return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources + m_failedSubtitleAttachments == m_subtitleStreams;
+           attachedSubtitleSources + static_cast<int32_t>(m_failedSubtitleSinks.size()) == m_subtitleStreams;
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)

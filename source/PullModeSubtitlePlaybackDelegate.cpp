@@ -57,6 +57,14 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+        if (m_sourceAttachFailed)
+        {
+            const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
+            handleEos();
+            return result;
+        }
+        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
@@ -160,6 +168,17 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         break;
     }
     return PullModePlaybackDelegate::handleEvent(pad, parent, event);
+}
+
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (m_sourceAttachFailed)
+    {
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
+
+    return PullModePlaybackDelegate::handleBuffer(buffer);
 }
 
 void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue *value)

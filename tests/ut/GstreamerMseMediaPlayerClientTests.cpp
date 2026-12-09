@@ -1911,6 +1911,49 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldStartAudioVideoWhenExpectedSubt
     }
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldCountSubtitleAttachmentFailureOncePerSink)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 1, 1);
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> subtitleSource{
+            std::make_unique<StrictMock<MediaSourceMock>>()};
+        auto &subtitleSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*subtitleSource)};
+        EXPECT_CALL(subtitleSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(subtitleSource.get()))).WillOnce(Return(false));
+        EXPECT_FALSE(m_sut->attachSource(subtitleSource, subtitleSink, m_delegateMock));
+    }
+
+    constexpr int32_t kSubtitleSourceId{10000};
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> subtitleSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    subtitleSource->setId(kSubtitleSourceId);
+    auto &subtitleSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*subtitleSource)};
+    EXPECT_CALL(subtitleSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(subtitleSource.get()))).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, setSourceId(kSubtitleSourceId));
+    bufferPullerWillBeCreated();
+    EXPECT_TRUE(m_sut->attachSource(subtitleSource, subtitleSink, m_delegateMock));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
+
+    for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldStartAudioVideoWhenSubtitleFailurePrecedesStreamCollection)
 {
     RialtoMSEBaseSink *audioSink = createAudioSink();
