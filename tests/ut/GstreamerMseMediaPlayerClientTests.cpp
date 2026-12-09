@@ -1851,6 +1851,62 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotSendPausedWhenNotAllSourcesA
     gst_object_unref(audioSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSendPauseWhenRecoveredSubtitleIsSynchronizedBeforeVideoAttaches)
+{
+    constexpr int32_t kSubtitleSourceId{10000};
+    expectCallInEventLoop();
+    expectPostMessage();
+    m_sut->handleStreamCollection(1, 1, 1);
+
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t audioSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+
+    {
+        std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> failedSource{
+            std::make_unique<StrictMock<MediaSourceMock>>()};
+        auto &failedSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*failedSource)};
+        EXPECT_CALL(failedSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(failedSource.get()))).WillOnce(Return(false));
+        EXPECT_FALSE(m_sut->attachSource(failedSource, subtitleSink, m_delegateMock));
+    }
+
+    bufferPullerWillBeCreated();
+    attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE, nullptr, kSubtitleSourceId);
+
+    // Audio pauses first (async start #1); the recovered subtitle is synchronized without any async notification.
+    EXPECT_CALL(*m_delegateMock, postAsyncStart()).Times(2);
+    m_sut->pause(audioSourceId);
+    m_sut->synchronizeSourceToPaused(kSubtitleSourceId);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::IDLE);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    bufferPullerWillBeCreated();
+    const int32_t videoSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
+    EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
+
+    // Video's pause (async start #2) now satisfies the all-sources barrier and sends the backend pause once.
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).WillOnce(Return(true));
+    m_sut->pause(videoSourceId);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::AWAITING_PAUSED);
+
+    for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnorePausedSynchronizationForUnknownSource)
+{
+    expectCallInEventLoop();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).Times(0);
+    m_sut->synchronizeSourceToPaused(kUnknownSourceId);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::IDLE);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotOverwriteStreamCollectionSettings)
 {
     expectCallInEventLoop();
