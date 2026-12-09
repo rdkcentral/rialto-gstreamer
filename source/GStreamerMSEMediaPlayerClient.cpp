@@ -642,8 +642,7 @@ void GStreamerMSEMediaPlayerClient::synchronizeSourceToPaused(int32_t sourceId)
 
             sourceIt->second.m_state = ClientState::AWAITING_PAUSED;
 
-            if (m_clientState == ClientState::READY &&
-                checkIfAllAttachedSourcesInStates({ClientState::AWAITING_PAUSED}))
+            if (m_clientState == ClientState::READY && checkIfAllAttachedSourcesInStates({ClientState::AWAITING_PAUSED}))
             {
                 GST_INFO("Sending pause command after synchronizing recovered source %d", sourceId);
                 m_clientBackend->pause();
