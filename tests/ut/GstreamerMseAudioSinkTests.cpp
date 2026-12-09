@@ -619,6 +619,27 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldSetCacheAudioFade)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseAudioSinkTests, ShouldSetCachedInstantFadeSentinelWhenAudioFadeDurationIsZero)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    GstElement *pipeline = createPipelineWithSink(audioSink);
+
+    const gdouble kVolume{0.01};
+    const gchar *kAudioFade{"1,0,L"};
+
+    g_object_set(audioSink, "audio-fade", kAudioFade, nullptr);
+
+    EXPECT_CALL(m_mediaPipelineMock,
+                setVolume(kVolume, kInstantAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
+        .WillOnce(Return(true));
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+
+    setNullState(pipeline, kUnknownSourceId);
+
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseAudioSinkTests, ShouldFailWhenParsingInvalidAudioFadeString)
 {
     TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
@@ -639,7 +660,7 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldWarnWhenParsingAudioFadeStringWithOneVa
     const gchar *kPartialFadeConfig{"50"};
     gdouble targetVolume{0.5};
 
-    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kMinAudioFadeDurationMs, kDefaultEaseType))
+    EXPECT_CALL(m_mediaPipelineMock, setVolume(targetVolume, kInstantAudioFadeDuration, kDefaultEaseType))
         .WillOnce(Return(true));
 
     g_object_set(textContext.m_sink, "audio-fade", kPartialFadeConfig, nullptr);
@@ -648,7 +669,7 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldWarnWhenParsingAudioFadeStringWithOneVa
     gst_object_unref(textContext.m_pipeline);
 }
 
-TEST_F(GstreamerMseAudioSinkTests, ShouldSendOneMsFadeWhenAudioFadeDurationIsZero)
+TEST_F(GstreamerMseAudioSinkTests, ShouldSendInstantFadeSentinelWhenAudioFadeDurationIsZero)
 {
     TestContext textContext = createPipelineWithAudioSinkAndSetToPaused();
 
@@ -656,7 +677,7 @@ TEST_F(GstreamerMseAudioSinkTests, ShouldSendOneMsFadeWhenAudioFadeDurationIsZer
     gdouble targetVolume{0.5};
 
     EXPECT_CALL(m_mediaPipelineMock,
-                setVolume(targetVolume, kMinAudioFadeDurationMs, firebolt::rialto::EaseType::EASE_LINEAR))
+                setVolume(targetVolume, kInstantAudioFadeDuration, firebolt::rialto::EaseType::EASE_LINEAR))
         .WillOnce(Return(true));
 
     g_object_set(textContext.m_sink, "audio-fade", kZeroDurationFadeConfig, nullptr);
