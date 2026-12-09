@@ -20,9 +20,19 @@
 #include "GstreamerCatLog.h"
 
 #include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#ifdef USE_ETHANLOG
+#include <ethanlog.h>
+#else
+#include <syslog.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <thread>
 
@@ -31,6 +41,44 @@
 namespace
 {
 constexpr std::size_t kMaxQueueSize{40};
+
+// Diagnostics: client side timing of the web audio data path
+constexpr double kWriteGapLogThresholdMs{30.0};
+constexpr std::chrono::milliseconds kWriteSummaryPeriod{1000};
+
+double toMs(std::chrono::steady_clock::duration duration)
+{
+    return std::chrono::duration<double, std::milli>(duration).count();
+}
+
+bool isSet(std::chrono::steady_clock::time_point time)
+{
+    return time.time_since_epoch().count() != 0;
+}
+
+/**
+ * @brief Logs a diagnostics line at milestone level, the same way (and in the same format) as the Rialto client
+ *        library, so that it reaches the system log without enabling GStreamer debug output.
+ */
+void logDiagnostics(const char *function, int line, const char *format, ...) __attribute__((format(printf, 3, 4)));
+void logDiagnostics(const char *function, int line, const char *format, ...)
+{
+    char message[512];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+
+    const int kThreadId{static_cast<int>(syscall(SYS_gettid))};
+#ifdef USE_ETHANLOG
+    ethanlog(ETHAN_LOG_MILESTONE, "GStreamerWebAudioPlayerClient.cpp", function, line,
+             "MIL: GST: < T:%d M:GStreamerWebAudioPlayerClient.cpp F:%s L:%d > %s", kThreadId, function, line, message);
+#else
+    syslog(LOG_NOTICE, "MIL: GST: < T:%d M:GStreamerWebAudioPlayerClient.cpp F:%s L:%d > %s", kThreadId, function,
+           line, message);
+#endif
+    GST_INFO("%s", message);
+}
 bool parseGstStructureFormat(const std::string &format, uint32_t &sampleSize, bool &isBigEndian, bool &isSigned,
                              bool &isFloat)
 {
@@ -164,6 +212,14 @@ bool GStreamerWebAudioPlayerClient::open(GstCaps *caps)
                         GST_ERROR("GetDeviceInfo failed, could not process samples");
                     }
                     m_frameSize = (pcm.sampleSize * pcm.channels) / CHAR_BIT;
+
+                    // Diagnostics: start a new measurement, and record what the server reports
+                    m_writeDiagnostics = WriteDiagnostics{};
+                    logDiagnostics(__func__, __LINE__,
+                                   "WebAudio client diagnostics: player opened, server device info preferred %u / "
+                                   "maximum %u frames, deferred play %s; %u Hz, %u channel(s), %u bytes per frame",
+                                   m_preferredFrames, m_maximumFrames, m_supportDeferredPlay ? "supported" : "not supported",
+                                   pcm.rate, pcm.channels, m_frameSize);
                     m_isOpen = true;
 
                     // Store config
@@ -290,16 +346,42 @@ bool GStreamerWebAudioPlayerClient::notifyNewSample(GstBuffer *buf)
 
     bool result = false;
 
+    // Diagnostics: when the application handed over this buffer
+    const auto kArrival{std::chrono::steady_clock::now()};
+
     {
         std::unique_lock lock{m_queueSizeMutex};
         m_queueSizeCv.wait(lock, [&]() { return m_dataBuffers.size() < kMaxQueueSize; });
     }
 
+    const auto kQueued{std::chrono::steady_clock::now()};
+
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            const auto kLoopStart{std::chrono::steady_clock::now()};
             if (buf)
             {
+                // Diagnostics: record where the time went before this buffer reached the event loop
+                WriteDiagnostics &diag{m_writeDiagnostics};
+                const bool kHasReturn{isSet(m_lastReturnToApplication)};
+                diag.arrivalGapMs = diag.hasArrival ? toMs(kArrival - diag.lastArrival) : 0.0;
+                diag.idleMs = kHasReturn ? toMs(kArrival - m_lastReturnToApplication) : 0.0;
+                diag.prevReturnMs = (kHasReturn && isSet(diag.lastWriteDone) &&
+                                     m_lastReturnToApplication >= diag.lastWriteDone)
+                                        ? toMs(m_lastReturnToApplication - diag.lastWriteDone)
+                                        : 0.0;
+                diag.queueWaitMs = toMs(kQueued - kArrival);
+                diag.dispatchMs = toMs(kLoopStart - kQueued);
+                diag.lastArrival = kArrival;
+                diag.hasArrival = true;
+                diag.arrivalConsumed = false;
+                ++diag.windowArrivals;
+                diag.windowMaxArrivalGapMs = std::max(diag.windowMaxArrivalGapMs, diag.arrivalGapMs);
+                diag.windowMaxIdleMs = std::max(diag.windowMaxIdleMs, diag.idleMs);
+                diag.windowMaxDispatchMs = std::max(diag.windowMaxDispatchMs, diag.dispatchMs + diag.queueWaitMs);
+                diag.windowMaxPrevReturnMs = std::max(diag.windowMaxPrevReturnMs, diag.prevReturnMs);
+
                 if (m_pushSamplesTimer)
                 {
                     m_pushSamplesTimer->cancel();
@@ -313,6 +395,9 @@ bool GStreamerWebAudioPlayerClient::notifyNewSample(GstBuffer *buf)
                 result = true;
             }
         });
+
+    // Diagnostics: when this buffer was returned to the application (read during the next call)
+    m_lastReturnToApplication = std::chrono::steady_clock::now();
 
     return result;
 }
@@ -328,7 +413,19 @@ void GStreamerWebAudioPlayerClient::pushSamples()
     uint32_t availableFrames = 0u;
     do
     {
-        if (!m_clientBackend->getBufferAvailable(availableFrames))
+        const auto kGetBufferAvailableStart{std::chrono::steady_clock::now()};
+        const bool kGotBufferAvailable{m_clientBackend->getBufferAvailable(availableFrames)};
+        m_writeDiagnostics.getBufferAvailableMs = toMs(std::chrono::steady_clock::now() - kGetBufferAvailableStart);
+        m_writeDiagnostics.windowMaxGetBufferAvailableMs =
+            std::max(m_writeDiagnostics.windowMaxGetBufferAvailableMs, m_writeDiagnostics.getBufferAvailableMs);
+        m_writeDiagnostics.lastAvailableFrames = kGotBufferAvailable ? availableFrames : 0;
+        if (kGotBufferAvailable && 0 == availableFrames)
+        {
+            ++m_writeDiagnostics.windowNoSpace;
+            // The buffer will be written from the retry timer: do not attribute that write to its arrival
+            m_writeDiagnostics.arrivalConsumed = true;
+        }
+        if (!kGotBufferAvailable)
         {
             GST_ERROR("getBufferAvailable failed, could not process the samples");
             // clear the queue if getBufferAvailable failed
@@ -353,10 +450,17 @@ void GStreamerWebAudioPlayerClient::pushSamples()
                 }
                 else
                 {
+                    const auto kWriteStart{std::chrono::steady_clock::now()};
                     if (!m_clientBackend->writeBuffer(framesToWrite, bufferMap.data))
                     {
                         GST_ERROR("Could not map audio buffer, discarding buffer!");
                         writeFailure = true;
+                    }
+                    else
+                    {
+                        recordWrite(kWriteStart, std::chrono::steady_clock::now(), framesToWrite,
+                                    !m_writeDiagnostics.arrivalConsumed);
+                        m_writeDiagnostics.arrivalConsumed = true;
                     }
                     gst_buffer_unmap(buffer, &bufferMap);
                 }
@@ -400,6 +504,74 @@ void GStreamerWebAudioPlayerClient::pushSamples()
     else if (m_isEos)
     {
         m_clientBackend->setEos();
+    }
+}
+
+void GStreamerWebAudioPlayerClient::recordWrite(std::chrono::steady_clock::time_point writeStart,
+                                                std::chrono::steady_clock::time_point writeDone, uint32_t framesWritten,
+                                                bool fromNewBuffer)
+{
+    WriteDiagnostics &diag{m_writeDiagnostics};
+    const double kWriteBufferMs{toMs(writeDone - writeStart)};
+    if (!isSet(diag.windowStart))
+    {
+        diag.windowStart = writeDone;
+    }
+    ++diag.windowWrites;
+    diag.windowMaxWriteBufferMs = std::max(diag.windowMaxWriteBufferMs, kWriteBufferMs);
+
+    if (isSet(diag.lastWriteDone))
+    {
+        const double kGapMs{toMs(writeDone - diag.lastWriteDone)};
+        diag.windowMaxWriteGapMs = std::max(diag.windowMaxWriteGapMs, kGapMs);
+        if (kGapMs >= kWriteGapLogThresholdMs)
+        {
+            ++diag.windowGaps;
+            if (fromNewBuffer && diag.hasArrival)
+            {
+                logDiagnostics(__func__, __LINE__,
+                               "WebAudio client: write gap %.1f ms = previous return to the application %.1f + waiting "
+                               "for the next buffer from the application %.1f + queue-full wait %.1f + event loop "
+                               "dispatch %.1f + getBufferAvailable %.1f + writeBuffer %.1f ms (buffers arrived %.1f ms "
+                               "apart, %zu queued, %u frames written)",
+                               kGapMs, diag.prevReturnMs, diag.idleMs, diag.queueWaitMs, diag.dispatchMs,
+                               diag.getBufferAvailableMs, kWriteBufferMs, diag.arrivalGapMs, m_dataBuffers.size(),
+                               framesWritten);
+            }
+            else
+            {
+                logDiagnostics(__func__, __LINE__,
+                               "WebAudio client: write gap %.1f ms, written from the retry timer or a queued buffer "
+                               "(getBufferAvailable %.1f ms, writeBuffer %.1f ms, %zu queued, %u frames written)",
+                               kGapMs, diag.getBufferAvailableMs, kWriteBufferMs, m_dataBuffers.size(), framesWritten);
+            }
+        }
+    }
+    diag.lastWriteDone = writeDone;
+
+    if (writeDone - diag.windowStart >= kWriteSummaryPeriod)
+    {
+        logDiagnostics(__func__, __LINE__,
+                       "WebAudio client: %.0f ms window, %u buffers in, %u writes, %u gaps >= %.0f ms, %u times no "
+                       "space; max: write gap %.1f, buffer arrival gap %.1f, waiting for the application %.1f, "
+                       "queue wait + event loop dispatch %.1f, return to the application %.1f, getBufferAvailable "
+                       "%.1f, writeBuffer %.1f ms",
+                       toMs(writeDone - diag.windowStart), diag.windowArrivals, diag.windowWrites, diag.windowGaps,
+                       kWriteGapLogThresholdMs, diag.windowNoSpace, diag.windowMaxWriteGapMs,
+                       diag.windowMaxArrivalGapMs, diag.windowMaxIdleMs, diag.windowMaxDispatchMs,
+                       diag.windowMaxPrevReturnMs, diag.windowMaxGetBufferAvailableMs, diag.windowMaxWriteBufferMs);
+        diag.windowStart = writeDone;
+        diag.windowWrites = 0;
+        diag.windowArrivals = 0;
+        diag.windowNoSpace = 0;
+        diag.windowGaps = 0;
+        diag.windowMaxWriteGapMs = 0.0;
+        diag.windowMaxArrivalGapMs = 0.0;
+        diag.windowMaxIdleMs = 0.0;
+        diag.windowMaxDispatchMs = 0.0;
+        diag.windowMaxPrevReturnMs = 0.0;
+        diag.windowMaxGetBufferAvailableMs = 0.0;
+        diag.windowMaxWriteBufferMs = 0.0;
     }
 }
 

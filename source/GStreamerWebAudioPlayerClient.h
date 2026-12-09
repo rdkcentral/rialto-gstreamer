@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -243,4 +244,64 @@ private:
      * @brief The reference to delegate object.
      */
     IPlaybackDelegate &m_delegate;
+
+    /**
+     * @brief Diagnostics: timing of the client side of the web audio data path, to tell a buffer that the application
+     *        handed over late apart from a slow hand-off or IPC call in this client. Accessed on the event loop thread
+     *        (notifyNewSample passes its streaming thread timestamps in through its synchronous event loop call).
+     */
+    struct WriteDiagnostics
+    {
+        // Latest buffer from the application
+        bool hasArrival{false};
+        bool arrivalConsumed{true};
+        double arrivalGapMs{0.0};   // Since the previous buffer arrived
+        double idleMs{0.0};         // From returning the previous buffer to the application until this one arrived
+        double prevReturnMs{0.0};   // From the previous write's reply until returning that buffer to the application
+        double queueWaitMs{0.0};    // Waiting for space in the queue (kMaxQueueSize)
+        double dispatchMs{0.0};     // From the streaming thread handing over until the event loop ran it
+        std::chrono::steady_clock::time_point lastArrival{};
+
+        // Latest calls to the server
+        double getBufferAvailableMs{0.0};
+        uint32_t lastAvailableFrames{0};
+        std::chrono::steady_clock::time_point lastWriteDone{};
+
+        // Summary of the current window
+        std::chrono::steady_clock::time_point windowStart{};
+        unsigned windowWrites{0};
+        unsigned windowArrivals{0};
+        unsigned windowNoSpace{0};
+        unsigned windowGaps{0};
+        double windowMaxWriteGapMs{0.0};
+        double windowMaxArrivalGapMs{0.0};
+        double windowMaxIdleMs{0.0};
+        double windowMaxDispatchMs{0.0};
+        double windowMaxPrevReturnMs{0.0};
+        double windowMaxGetBufferAvailableMs{0.0};
+        double windowMaxWriteBufferMs{0.0};
+    };
+
+    /**
+     * @brief Diagnostics: see WriteDiagnostics (event loop thread only).
+     */
+    WriteDiagnostics m_writeDiagnostics;
+
+    /**
+     * @brief Diagnostics: when notifyNewSample last returned to the application (streaming thread; read by the event
+     *        loop during the next synchronous notifyNewSample call).
+     */
+    std::chrono::steady_clock::time_point m_lastReturnToApplication{};
+
+    /**
+     * @brief Diagnostics: records a write in m_writeDiagnostics and logs a long gap between writes and a summary once
+     *        per period. Event loop thread only.
+     *
+     * @param[in] writeStart      : When the writeBuffer call started.
+     * @param[in] writeDone       : When the writeBuffer call returned.
+     * @param[in] framesWritten   : Frames written.
+     * @param[in] fromNewBuffer   : True if the write was triggered by a new buffer, false if by the retry timer.
+     */
+    void recordWrite(std::chrono::steady_clock::time_point writeStart, std::chrono::steady_clock::time_point writeDone,
+                     uint32_t framesWritten, bool fromNewBuffer);
 };
