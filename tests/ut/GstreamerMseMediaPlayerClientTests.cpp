@@ -1555,11 +1555,16 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPreserveSubtitleOutputProtectio
     gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
 
     bufferPullerWillBeCreated();
-    attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+    const int32_t subtitleId{attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE)};
     bufferPullerWillBeCreated();
     attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
 
     expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, getProperty(IPlaybackDelegate::Property::ReportOutputProtection, _))
+        .WillOnce(Invoke([](const IPlaybackDelegate::Property &, GValue *value) { g_value_set_boolean(value, FALSE); }));
+    EXPECT_CALL(*m_delegateMock, handleError(_, _)).Times(0);
+    m_sut->notifyPlaybackError(subtitleId, firebolt::rialto::PlaybackError::OUTPUT_PROTECTION);
+
     m_sut->notifyVideoData(true);
 
     GstMessage *message{getMessage(pipeline, GST_MESSAGE_APPLICATION)};

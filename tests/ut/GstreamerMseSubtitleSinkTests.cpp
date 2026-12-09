@@ -403,11 +403,20 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldKeepPlayingWhenSubtitleSourceReports
     ASSERT_TRUE(mediaPipelineClient);
     mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
 
-    EXPECT_FALSE(waitForMessage(pipeline, GST_MESSAGE_ERROR));
-
     setPlayingState(pipeline);
     sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PLAYING);
-    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    GstBus *bus{gst_element_get_bus(pipeline)};
+    ASSERT_NE(bus, nullptr);
+    GstMessage *message{
+        gst_bus_timed_pop_filtered(bus, GST_SECOND,
+                                   static_cast<GstMessageType>(GST_MESSAGE_ASYNC_DONE | GST_MESSAGE_ERROR))};
+    ASSERT_NE(message, nullptr);
+    EXPECT_EQ(GST_MESSAGE_TYPE(message), GST_MESSAGE_ASYNC_DONE);
+    gst_message_unref(message);
+    gst_object_unref(bus);
+
+    EXPECT_FALSE(waitForMessage(pipeline, GST_MESSAGE_ERROR));
 
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
 
