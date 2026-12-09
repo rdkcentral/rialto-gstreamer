@@ -203,6 +203,29 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldPostEosAfterFlushWhenSubtitleAttachm
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryWithoutDuplicatePauseWhenSinkIsAlreadyPaused)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    allSourcesWillBeAttached();
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(0);
+    GstCaps *retryCaps{gst_caps_copy(caps)};
+    EXPECT_TRUE(sink->priv->m_delegate->handleEvent(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink),
+                                                    gst_event_new_caps(retryCaps)));
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithVtt)
 {
     const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/vtt", ""}};

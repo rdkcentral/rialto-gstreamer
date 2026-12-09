@@ -61,8 +61,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         if (m_sourceAttachFailed)
         {
             const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
-            m_isServerFlushOngoing = false;
-            m_isTimeResetOngoing = false;
+            handleFlushCompleted();
             return result;
         }
         break;
@@ -133,7 +132,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 {
                     client->play(m_sourceId);
                 }
-                else
+                else if (GST_STATE(m_sink) != GST_STATE_PAUSED || GST_STATE_NEXT(m_sink) != GST_STATE_VOID_PENDING)
                 {
                     client->pause(m_sourceId);
                 }
