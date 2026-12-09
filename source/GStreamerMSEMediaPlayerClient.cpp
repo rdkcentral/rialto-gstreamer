@@ -805,6 +805,21 @@ void GStreamerMSEMediaPlayerClient::processAudioGap(int64_t position, uint32_t d
         });
 }
 
+namespace
+{
+std::string getSinkStreamId(const RialtoMSEBaseSink *sink)
+{
+    std::string streamId;
+    gchar *id = gst_pad_get_stream_id(sink->priv->m_sinkPad);
+    if (id)
+    {
+        streamId = id;
+        g_free(id);
+    }
+    return streamId;
+}
+} // namespace
+
 bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                                                  RialtoMSEBaseSink *rialtoSink,
                                                  const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
@@ -825,13 +840,19 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
 
             if (source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
             {
+                const std::string streamId{getSinkStreamId(rialtoSink)};
                 if (!result)
                 {
-                    m_failedSubtitleSinks.insert(rialtoSink);
+                    m_failedSubtitleSinks[rialtoSink] = streamId;
                 }
                 else
                 {
                     m_failedSubtitleSinks.erase(rialtoSink);
+                    // A sink for the same logical stream supersedes earlier failures of that stream.
+                    for (auto it = m_failedSubtitleSinks.begin(); !streamId.empty() && it != m_failedSubtitleSinks.end();)
+                    {
+                        it = (it->second == streamId) ? m_failedSubtitleSinks.erase(it) : std::next(it);
+                    }
                 }
             }
 
