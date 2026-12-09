@@ -669,30 +669,55 @@ void GStreamerMSEMediaPlayerClient::synchronizeSourceToPlaying(int32_t sourceId)
                 return;
             }
 
-            if (m_serverPlaybackState == firebolt::rialto::PlaybackState::PLAYING ||
-                (m_serverPlaybackState == firebolt::rialto::PlaybackState::END_OF_STREAM && wasPlayingBeforeEos))
+            // A PAUSED transition already in progress owns the source state. Do not let a late PLAYING retry
+            // overwrite AWAITING_PAUSED or move the client back to the playing state.
+            if (m_clientState == ClientState::AWAITING_PAUSED || m_clientState == ClientState::IDLE)
             {
-                sourceIt->second.m_state = ClientState::PLAYING;
-                if (checkIfAllAttachedSourcesInStates({ClientState::PLAYING}))
+                return;
+            }
+
+            // Before initial source attachment is complete, a sink that has reached PLAYING is not allowed to
+            // advance playback intent. Keep the recovered source in the initial PAUSED barrier instead.
+            if (m_clientState == ClientState::READY)
+            {
+                sourceIt->second.m_state = ClientState::AWAITING_PAUSED;
+                if (checkIfAllAttachedSourcesInStates({ClientState::AWAITING_PAUSED}))
                 {
-                    m_clientState = ClientState::PLAYING;
+                    GST_INFO("Sending pause command after synchronizing recovered source %d", sourceId);
+                    m_clientBackend->pause();
+                    m_clientState = ClientState::AWAITING_PAUSED;
                 }
                 return;
             }
 
-            sourceIt->second.m_state = ClientState::AWAITING_PLAYING;
-
-            if (m_clientState == ClientState::PAUSED &&
-                checkIfAllAttachedSourcesInStates({ClientState::AWAITING_PLAYING, ClientState::PLAYING}))
+            if (m_serverPlaybackState == firebolt::rialto::PlaybackState::PLAYING ||
+                (m_serverPlaybackState == firebolt::rialto::PlaybackState::END_OF_STREAM && wasPlayingBeforeEos))
             {
-                GST_INFO("Sending play command after synchronizing recovered source %d", sourceId);
-                bool async{true};
-                m_clientBackend->play(async);
-                m_clientState = ClientState::AWAITING_PLAYING;
-                if (!async)
+                if (m_clientState == ClientState::AWAITING_PLAYING || m_clientState == ClientState::PLAYING)
                 {
-                    m_backendQueue->postMessage(
-                        std::make_shared<PlaybackStateMessage>(firebolt::rialto::PlaybackState::PLAYING, this));
+                    sourceIt->second.m_state = ClientState::PLAYING;
+                    if (checkIfAllAttachedSourcesInStates({ClientState::PLAYING}))
+                    {
+                        m_clientState = ClientState::PLAYING;
+                    }
+                }
+                return;
+            }
+
+            if (m_clientState == ClientState::PAUSED)
+            {
+                sourceIt->second.m_state = ClientState::AWAITING_PLAYING;
+                if (checkIfAllAttachedSourcesInStates({ClientState::AWAITING_PLAYING, ClientState::PLAYING}))
+                {
+                    GST_INFO("Sending play command after synchronizing recovered source %d", sourceId);
+                    bool async{true};
+                    m_clientBackend->play(async);
+                    m_clientState = ClientState::AWAITING_PLAYING;
+                    if (!async)
+                    {
+                        m_backendQueue->postMessage(
+                            std::make_shared<PlaybackStateMessage>(firebolt::rialto::PlaybackState::PLAYING, this));
+                    }
                 }
             }
         });

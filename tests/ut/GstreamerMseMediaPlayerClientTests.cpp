@@ -1931,6 +1931,70 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSynchronizeRecoveredSourceWhenS
     }
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepRecoveredPlayingSourceInInitialPausedBarrier)
+{
+    constexpr int32_t kSubtitleSourceId{10000};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 1, 1);
+
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    bufferPullerWillBeCreated();
+    attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE, nullptr, kSubtitleSourceId);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).Times(0);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).Times(0);
+    m_sut->synchronizeSourceToPlaying(kSubtitleSourceId);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
+
+    for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreRecoveredPlayingSyncWhilePausedTransitionIsPending)
+{
+    constexpr int32_t kSubtitleSourceId{10000};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 1, 1);
+
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+
+    bufferPullerWillBeCreated();
+    const int32_t audioSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+    bufferPullerWillBeCreated();
+    const int32_t videoSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    bufferPullerWillBeCreated();
+    attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE, nullptr, kSubtitleSourceId);
+
+    EXPECT_CALL(*m_delegateMock, postAsyncStart()).Times(3);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).WillOnce(Return(true));
+    m_sut->pause(audioSourceId);
+    m_sut->pause(videoSourceId);
+    m_sut->pause(kSubtitleSourceId);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).Times(0);
+    m_sut->synchronizeSourceToPlaying(kSubtitleSourceId);
+
+    for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnorePlayingSynchronizationForUnknownSource)
 {
     expectCallInEventLoop();
