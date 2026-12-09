@@ -20,11 +20,14 @@
 #include <MediaCommon.h>
 
 #include <cstdint>
+#include <limits>
 
 constexpr double kDefaultVolume{1.0};
 constexpr uint32_t kDefaultVolumeDuration{0};
-// Shortest duration sent for an explicit audio fade (a requested duration of 0 is sent as this value).
-constexpr uint32_t kMinAudioFadeDurationMs{1};
+// Duration sent to the server for an audio-fade requested with 0 ms. setVolume() with duration 0 is an immediate
+// stream volume change, so a zero-duration fade is signalled with this sentinel instead. Must match the server's
+// kInstantAudioFadeDuration.
+constexpr uint32_t kInstantAudioFadeDuration{std::numeric_limits<uint32_t>::max()};
 constexpr firebolt::rialto::EaseType kDefaultEaseType{firebolt::rialto::EaseType::EASE_LINEAR};
 constexpr bool kDefaultMute{false};
 constexpr bool kDefaultLowLatency{false};
