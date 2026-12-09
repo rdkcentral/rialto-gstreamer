@@ -657,6 +657,47 @@ void GStreamerMSEMediaPlayerClient::synchronizeSourceToPaused(int32_t sourceId)
         });
 }
 
+void GStreamerMSEMediaPlayerClient::synchronizeSourceToPlaying(int32_t sourceId)
+{
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt == m_attachedSources.end())
+            {
+                GST_ERROR("Cannot synchronize playing - there's no attached source with id %d", sourceId);
+                return;
+            }
+
+            if (m_serverPlaybackState == firebolt::rialto::PlaybackState::PLAYING ||
+                (m_serverPlaybackState == firebolt::rialto::PlaybackState::END_OF_STREAM && wasPlayingBeforeEos))
+            {
+                sourceIt->second.m_state = ClientState::PLAYING;
+                if (checkIfAllAttachedSourcesInStates({ClientState::PLAYING}))
+                {
+                    m_clientState = ClientState::PLAYING;
+                }
+                return;
+            }
+
+            sourceIt->second.m_state = ClientState::AWAITING_PLAYING;
+
+            if (m_clientState == ClientState::PAUSED &&
+                checkIfAllAttachedSourcesInStates({ClientState::AWAITING_PLAYING, ClientState::PLAYING}))
+            {
+                GST_INFO("Sending play command after synchronizing recovered source %d", sourceId);
+                bool async{true};
+                m_clientBackend->play(async);
+                m_clientState = ClientState::AWAITING_PLAYING;
+                if (!async)
+                {
+                    m_backendQueue->postMessage(
+                        std::make_shared<PlaybackStateMessage>(firebolt::rialto::PlaybackState::PLAYING, this));
+                }
+            }
+        });
+}
+
 StateChangeResult GStreamerMSEMediaPlayerClient::pause(int32_t sourceId)
 {
     StateChangeResult result = StateChangeResult::NOT_ATTACHED;
