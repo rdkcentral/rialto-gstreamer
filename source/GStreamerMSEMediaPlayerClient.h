@@ -408,7 +408,7 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
-    int32_t m_failedSubtitleAttachments{0};
+    std::unordered_set<const RialtoMSEBaseSink *> m_failedSubtitleSinks;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};
