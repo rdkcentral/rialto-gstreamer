@@ -18,6 +18,7 @@
 
 #include "GStreamerMSEMediaPlayerClient.h"
 #include "Constants.h"
+#include "GStreamerMSEUtils.h"
 #include "GstreamerCatLog.h"
 #include "RialtoGStreamerMSEAudioSink.h"
 #include "RialtoGStreamerMSEBaseSink.h"
@@ -25,9 +26,13 @@
 #include "RialtoGStreamerMSEVideoSink.h"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <chrono>
+#include <inttypes.h>
 #include <thread>
 
+#define GST_CAT_DEFAULT rialtoGStreamerCat
 namespace
 {
 // The start time of segment might differ from the first sample which is injected.
@@ -35,7 +40,10 @@ namespace
 // 1 second is probably erring on the side of caution, but should not have side effect.
 const int64_t segmentStartMaximumDiff = 1000000000;
 const int32_t UNKNOWN_STREAMS_NUMBER = -1;
+} // namespace
 
+namespace
+{
 const char *toString(const firebolt::rialto::PlaybackError &error)
 {
     switch (error)
@@ -64,18 +72,67 @@ const char *toString(const firebolt::rialto::MediaSourceType &src)
     }
     return "UNKNOWN";
 }
+
+bool postHdcpProtectionFailure(RialtoMSEBaseSink *rialtoSink)
+{
+    // Hold a reference while posting: a synchronous bus handler may detach the source and release the sink
+    std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)> sinkRef{static_cast<RialtoMSEBaseSink *>(
+                                                                                gst_object_ref(rialtoSink)),
+                                                                            &gst_object_unref};
+    // Same message (name and fields) as posted before, so existing applications (AAMP) are unaffected
+    GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
+                                              "HDCP Output Protection Error", "error", G_TYPE_STRING,
+                                              toString(firebolt::rialto::PlaybackError::OUTPUT_PROTECTION), nullptr);
+    GstMessage *message = gst_message_new_application(GST_OBJECT_CAST(rialtoSink), hdcpMsg);
+    const bool kResult = gst_element_post_message(GST_ELEMENT_CAST(rialtoSink), message);
+    if (!kResult)
+    {
+        GST_WARNING_OBJECT(rialtoSink, "Failed to post HDCPProtectionFailure application message");
+    }
+    return kResult;
+}
+
+bool isOutputProtectionReported(const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
+{
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&value, FALSE);
+    delegate->getProperty(IPlaybackDelegate::Property::ReportOutputProtection, &value);
+    const bool kResult = g_value_get_boolean(&value) != FALSE;
+    g_value_unset(&value);
+    return kResult;
+}
+
+bool isValidMetricPhase(const firebolt::rialto::MetricPhase phase)
+{
+    switch (phase)
+    {
+    case firebolt::rialto::MetricPhase::OCCURRENCE:
+    case firebolt::rialto::MetricPhase::EPISODE_STARTED:
+    case firebolt::rialto::MetricPhase::EPISODE_RESOLVED:
+        return true;
+    }
+    return false;
+}
 } // namespace
-#define GST_CAT_DEFAULT rialtoGStreamerCat
 GStreamerMSEMediaPlayerClient::GStreamerMSEMediaPlayerClient(
     const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory,
     const std::shared_ptr<firebolt::rialto::client::MediaPlayerClientBackendInterface> &MediaPlayerClientBackend,
-    const uint32_t maxVideoWidth, const uint32_t maxVideoHeight, bool isLive)
+    const uint32_t maxVideoWidth, const uint32_t maxVideoHeight, bool isLive, const char *videoParkDisableFile)
     : m_backendQueue{messageQueueFactory->createMessageQueue()}, m_messageQueueFactory{messageQueueFactory},
-      m_clientBackend(MediaPlayerClientBackend), m_position(0), m_duration(0), m_audioStreams{UNKNOWN_STREAMS_NUMBER},
-      m_videoStreams{UNKNOWN_STREAMS_NUMBER}, m_subtitleStreams{UNKNOWN_STREAMS_NUMBER},
-      m_videoRectangle{0, 0, 1920, 1080}, m_streamingStopped(false),
+      m_clientBackend(MediaPlayerClientBackend), m_position(0), m_duration(0),
+      m_subscribedMetricTypes{static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_FRAME_DROP),
+                              static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_FRAME_DROP),
+                              static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_FRAME_REPEAT),
+                              static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_GAP),
+                              static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_DECODE_ERROR),
+                              static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_DECODE_ERROR),
+                              static_cast<uint32_t>(firebolt::rialto::MetricType::BUFFER_UNDERFLOW)},
+      m_audioStreams{UNKNOWN_STREAMS_NUMBER}, m_videoStreams{UNKNOWN_STREAMS_NUMBER},
+      m_subtitleStreams{UNKNOWN_STREAMS_NUMBER}, m_videoRectangle{0, 0, 1920, 1080}, m_streamingStopped(false),
       m_maxWidth(maxVideoWidth == 0 ? DEFAULT_MAX_VIDEO_WIDTH : maxVideoWidth),
-      m_maxHeight(maxVideoHeight == 0 ? DEFAULT_MAX_VIDEO_HEIGHT : maxVideoHeight), m_isLive{isLive}
+      m_maxHeight(maxVideoHeight == 0 ? DEFAULT_MAX_VIDEO_HEIGHT : maxVideoHeight), m_isLive{isLive},
+      m_videoParkDisableFile{videoParkDisableFile}
 {
     m_backendQueue->start();
 }
@@ -89,10 +146,12 @@ void GStreamerMSEMediaPlayerClient::stopStreaming()
 {
     if (!m_streamingStopped)
     {
+        m_stoppingParkedRequests = true;
         m_backendQueue->stop();
 
         for (auto &source : m_attachedSources)
         {
+            source.second.m_requestPark.cancel(*source.second.m_delegate);
             source.second.m_bufferPuller->stop();
         }
 
@@ -125,9 +184,25 @@ void GStreamerMSEMediaPlayerClient::notifyPlaybackState(firebolt::rialto::Playba
     m_backendQueue->postMessage(std::make_shared<PlaybackStateMessage>(state, this));
 }
 
-void GStreamerMSEMediaPlayerClient::notifyVideoData(bool hasData) {}
+void GStreamerMSEMediaPlayerClient::notifyVideoData(bool hasData)
+{
+    // Temporarily used by Rialto server to report that output protection is restored
+    if (hasData)
+    {
+        m_backendQueue->postMessage(
+            std::make_shared<OutputRestrictionClearedMessage>(firebolt::rialto::MediaSourceType::VIDEO, this));
+    }
+}
 
-void GStreamerMSEMediaPlayerClient::notifyAudioData(bool hasData) {}
+void GStreamerMSEMediaPlayerClient::notifyAudioData(bool hasData)
+{
+    // Temporarily used by Rialto server to report that output protection is restored
+    if (hasData)
+    {
+        m_backendQueue->postMessage(
+            std::make_shared<OutputRestrictionClearedMessage>(firebolt::rialto::MediaSourceType::AUDIO, this));
+    }
+}
 
 void GStreamerMSEMediaPlayerClient::notifyNeedMediaData(
     int32_t sourceId, size_t frameCount, uint32_t needDataRequestId,
@@ -138,7 +213,16 @@ void GStreamerMSEMediaPlayerClient::notifyNeedMediaData(
     return;
 }
 
-void GStreamerMSEMediaPlayerClient::notifyCancelNeedMediaData(int sourceId) {}
+void GStreamerMSEMediaPlayerClient::notifyCancelNeedMediaData(int sourceId)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, sourceId]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt != m_attachedSources.end())
+                sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
+        });
+}
 
 void GStreamerMSEMediaPlayerClient::notifyQos(int32_t sourceId, const firebolt::rialto::QosInfo &qosInfo)
 {
@@ -163,6 +247,18 @@ void GStreamerMSEMediaPlayerClient::notifyPlaybackError(int32_t sourceId, firebo
 void GStreamerMSEMediaPlayerClient::notifySourceFlushed(int32_t sourceId)
 {
     m_backendQueue->postMessage(std::make_shared<SourceFlushedMessage>(sourceId, this));
+}
+
+void GStreamerMSEMediaPlayerClient::notifyMetric(const firebolt::rialto::MetricEvent &metric)
+{
+    if (!isValidMetricPhase(metric.phase))
+    {
+        GST_WARNING("Dropping metric event with invalid observation-kind=%u for sourceId=%d",
+                    static_cast<uint32_t>(metric.phase), metric.sourceId);
+        return;
+    }
+
+    m_backendQueue->scheduleInEventLoop([this, metric]() { onMetricEvent(metric.sourceId, metric); });
 }
 
 void GStreamerMSEMediaPlayerClient::notifyPlaybackInfo(const firebolt::rialto::PlaybackInfo &playbackInfo)
@@ -254,6 +350,169 @@ bool GStreamerMSEMediaPlayerClient::getStats(int32_t sourceId, uint64_t &rendere
     m_backendQueue->callInEventLoop([&]()
                                     { status = m_clientBackend->getStats(sourceId, renderedFrames, droppedFrames); });
     return status;
+}
+
+bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, firebolt::rialto::VideoFrameCounters &out) const
+{
+    FrameCounters counters{};
+    if (!getFrameCounters(sourceId, counters))
+    {
+        return false;
+    }
+
+    out.size = sizeof(firebolt::rialto::VideoFrameCounters);
+    out.renderedFrames = counters.renderedFrames;
+    out.droppedFrames = counters.droppedFrames;
+    out.corruptedFrames = counters.corruptedFrames;
+    return true;
+}
+
+bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, FrameCounters &out) const
+{
+    if (!m_clientBackend)
+    {
+        GST_WARNING("Frame counter query rejected for sourceId=%d: client backend is not available", sourceId);
+        return false;
+    }
+
+    uint64_t renderedFrames{0};
+    uint64_t droppedFrames{0};
+    uint64_t corruptedFrames{0};
+    uint64_t timestamp{0};
+    bool status{false};
+    m_backendQueue->callInEventLoop(
+        [&]() {
+            status =
+                m_clientBackend->getFrameCounters(sourceId, renderedFrames, droppedFrames, corruptedFrames, timestamp);
+        });
+    if (!status)
+    {
+        GST_WARNING("Frame counter query failed for sourceId=%d", sourceId);
+        return false;
+    }
+
+    out.renderedFrames = renderedFrames;
+    out.droppedFrames = droppedFrames;
+    out.corruptedFrames = corruptedFrames;
+    out.timestamp = timestamp;
+
+    std::lock_guard<std::mutex> lock{m_frameCountersMutex};
+    m_lastCounters[sourceId] =
+        firebolt::rialto::VideoFrameCounters{static_cast<uint32_t>(sizeof(firebolt::rialto::VideoFrameCounters)),
+                                             renderedFrames, droppedFrames, corruptedFrames};
+
+    return true;
+}
+
+bool GStreamerMSEMediaPlayerClient::setMetricSubscription(guint flags)
+{
+    if (!m_clientBackend)
+    {
+        GST_WARNING("Cannot set metric subscription: client backend is not available");
+        return false;
+    }
+
+    const std::vector<firebolt::rialto::MetricType> types{get_metric_types_from_flags(flags)};
+
+    // Serialized so that the server and the stored flags always reflect the same request
+    std::lock_guard<std::mutex> setLock{m_metricSubscriptionSetMutex};
+
+    bool status{false};
+    m_backendQueue->callInEventLoop([&]() { status = m_clientBackend->setMetricSubscription(types); });
+
+    if (!status)
+    {
+        GST_WARNING("Failed to set metric subscription on server");
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock{m_metricSubscriptionMutex};
+        m_subscribedMetricTypes.clear();
+        for (const auto &type : types)
+        {
+            m_subscribedMetricTypes.insert(static_cast<uint32_t>(type));
+        }
+    }
+    m_metricSubscriptionFlags = flags;
+
+    GST_DEBUG("Metric subscription updated with %zu types", types.size());
+    return true;
+}
+
+guint GStreamerMSEMediaPlayerClient::getMetricSubscriptionFlags()
+{
+    std::lock_guard<std::mutex> setLock{m_metricSubscriptionSetMutex};
+    return m_metricSubscriptionFlags;
+}
+
+void GStreamerMSEMediaPlayerClient::postMetricEventOnBus(int32_t sourceId, const firebolt::rialto::MetricEvent &event)
+{
+    const auto sourceIt = m_attachedSources.find(sourceId);
+    if (sourceIt == m_attachedSources.end())
+    {
+        GST_WARNING("Metric event for unknown sourceId=%d cannot be forwarded to the app bus", sourceId);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock{m_metricSubscriptionMutex};
+        if (m_subscribedMetricTypes.empty() ||
+            m_subscribedMetricTypes.find(static_cast<uint32_t>(event.type)) == m_subscribedMetricTypes.end())
+        {
+            return;
+        }
+    }
+
+    const guint metricType = static_cast<guint>(event.type);
+
+    GstStructure *metricStructure = gst_structure_new("media-pipeline-metric", "metric", G_TYPE_UINT, metricType,
+                                                      "observation-kind", G_TYPE_UINT, static_cast<guint>(event.phase),
+                                                      "source-id", G_TYPE_UINT, static_cast<guint>(sourceId), nullptr);
+
+    if (!metricStructure)
+    {
+        GST_WARNING("Failed to create media-pipeline-metric message for sourceId=%d", sourceId);
+        return;
+    }
+
+    if (event.presentationTimeStampNs.has_value())
+    {
+        gst_structure_set(metricStructure, "pts-ns", G_TYPE_INT64,
+                          static_cast<gint64>(event.presentationTimeStampNs.value()), nullptr);
+    }
+
+    if (event.count.has_value())
+    {
+        gst_structure_set(metricStructure, "count", G_TYPE_UINT64, event.count.value(), nullptr);
+    }
+
+    if (event.durationNs.has_value())
+    {
+        gst_structure_set(metricStructure, "duration-ns", G_TYPE_UINT64, event.durationNs.value(), nullptr);
+    }
+
+    gst_structure_set(metricStructure, "observed-at-monotonic-ns", G_TYPE_UINT64, event.observedAtMonotonicNs,
+                      "observed-at-unix-ns", G_TYPE_INT64, event.observedAtUnixNs, nullptr);
+
+    GstMessage *metricMessage =
+        gst_message_new_application(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink), metricStructure);
+    if (!metricMessage)
+    {
+        GST_WARNING("Failed to create media-pipeline-metric message for sourceId=%d", sourceId);
+        return;
+    }
+
+    if (!gst_element_post_message(GST_ELEMENT_CAST(sourceIt->second.m_rialtoSink), metricMessage))
+    {
+        GST_WARNING("Failed to post media-pipeline-metric message for sourceId=%d", sourceId);
+        return;
+    }
+}
+
+void GStreamerMSEMediaPlayerClient::onMetricEvent(int32_t sourceId, const firebolt::rialto::MetricEvent &event)
+{
+    postMetricEventOnBus(sourceId, event);
 }
 
 bool GStreamerMSEMediaPlayerClient::createBackend()
@@ -434,7 +693,13 @@ StateChangeResult GStreamerMSEMediaPlayerClient::pause(int32_t sourceId)
 
 void GStreamerMSEMediaPlayerClient::stop()
 {
-    m_backendQueue->callInEventLoop([&]() { m_clientBackend->stop(); });
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            for (auto &source : m_attachedSources)
+                source.second.m_requestPark.cancel(*source.second.m_delegate);
+            m_clientBackend->stop();
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::setPlaybackRate(double rate)
@@ -444,7 +709,7 @@ void GStreamerMSEMediaPlayerClient::setPlaybackRate(double rate)
 
 void GStreamerMSEMediaPlayerClient::flush(int32_t sourceId, bool resetTime)
 {
-    m_flushAndDataSynchronizer.notifyFlushStarted(sourceId);
+    const auto flushToken = m_flushAndDataSynchronizer.beginFlush(sourceId);
     m_backendQueue->callInEventLoop(
         [&]()
         {
@@ -454,14 +719,24 @@ void GStreamerMSEMediaPlayerClient::flush(int32_t sourceId, bool resetTime)
             if (sourceIt == m_attachedSources.end())
             {
                 GST_ERROR("Cannot flush - there's no attached source with id %d", sourceId);
+                m_flushAndDataSynchronizer.abortFlush(flushToken);
                 return;
             }
+            auto &source = sourceIt->second;
             if (!m_clientBackend->flush(sourceId, resetTime, async))
             {
                 GST_ERROR("Flush operation failed for source with id %d", sourceId);
+                source.m_delegate->handleFlushCompleted();
+                m_flushAndDataSynchronizer.abortFlush(flushToken);
+                if (auto request = source.m_requestPark.clearIfCancelled(*source.m_delegate))
+                {
+                    // The sink dropped its buffers, but the server still owns the request.
+                    m_clientBackend->haveData(firebolt::rialto::MediaSourceStatus::NO_AVAILABLE_SAMPLES, request->id);
+                }
                 return;
             }
-            sourceIt->second.m_isFlushing = true;
+            source.m_requestPark.cancel(*source.m_delegate);
+            source.m_isFlushing = true;
 
             if (async)
             {
@@ -572,9 +847,10 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     bufferParser = std::make_shared<SubtitleBufferParser>();
                 }
 
-                std::shared_ptr<BufferPuller> bufferPuller = std::make_shared<BufferPuller>(m_messageQueueFactory,
-                                                                                            GST_ELEMENT_CAST(rialtoSink),
-                                                                                            bufferParser, delegate);
+                const bool videoParkEnabled = source->getType() == firebolt::rialto::MediaSourceType::VIDEO &&
+                                              !g_file_test(m_videoParkDisableFile.c_str(), G_FILE_TEST_EXISTS);
+                auto bufferPuller = std::make_shared<BufferPuller>(m_messageQueueFactory, GST_ELEMENT_CAST(rialtoSink),
+                                                                   bufferParser, delegate, videoParkEnabled);
 
                 if (m_attachedSources.find(source->getId()) == m_attachedSources.end())
                 {
@@ -635,10 +911,14 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt != m_attachedSources.end())
+                sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
             if (!m_clientBackend->removeSource(sourceId))
             {
                 GST_WARNING("Remove source %d failed", sourceId);
             }
+
             m_attachedSources.erase(sourceId);
             m_flushAndDataSynchronizer.removeSource(sourceId);
         });
@@ -711,8 +991,9 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
             case firebolt::rialto::PlaybackState::FAILURE:
             {
                 wasPlayingBeforeEos = false;
-                for (const auto &source : m_attachedSources)
+                for (auto &source : m_attachedSources)
                 {
+                    source.second.m_requestPark.cancel(*source.second.m_delegate);
                     source.second.m_delegate->handleError("Rialto server playback failed");
                 }
                 for (auto &source : m_attachedSources)
@@ -1038,24 +1319,32 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
            attachedSubtitleSources == m_subtitleStreams;
 }
 
-bool GStreamerMSEMediaPlayerClient::requestPullBuffer(int streamId, size_t frameCount, unsigned int needDataRequestId)
+void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)
 {
-    bool result = false;
-    m_backendQueue->callInEventLoop(
-        [&]()
-        {
-            auto sourceIt = m_attachedSources.find(streamId);
-            if (sourceIt == m_attachedSources.end())
-            {
-                GST_ERROR("There's no attached source with id %d", streamId);
+    auto sourceIt = m_attachedSources.find(sourceId);
+    if (sourceIt == m_attachedSources.end())
+    {
+        GST_ERROR("There's no attached source with id %d", sourceId);
+        return;
+    }
 
-                result = false;
-                return;
-            }
-            result = sourceIt->second.m_bufferPuller->requestPullBuffer(streamId, frameCount, needDataRequestId, this);
-        });
+    auto &source = sourceIt->second;
+    if (!source.m_requestPark.replaceIfNew(*source.m_delegate, requestId, frameCount))
+        return;
 
-    return result;
+    if (source.m_bufferPuller->isVideoParkEnabled() && frameCount > 0 && !source.m_isFlushing)
+    {
+        if (m_stoppingParkedRequests)
+            return;
+        source.m_requestPark.track(requestId, frameCount, m_flushAndDataSynchronizer.captureProgressToken(sourceId));
+    }
+
+    if (!source.m_bufferPuller->requestPullBuffer(sourceId, frameCount, requestId, this, source.m_requestPark))
+    {
+        GST_ERROR("Failed to pull buffer for sourceId=%d and NeedDataRequestId %u", sourceId, requestId);
+        m_backendQueue->postMessage(std::make_shared<HaveDataMessage>(firebolt::rialto::MediaSourceStatus::ERROR, sourceId,
+                                                                      requestId, this, source.m_requestPark.request()));
+    }
 }
 
 bool GStreamerMSEMediaPlayerClient::handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo)
@@ -1140,20 +1429,25 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
                 return;
             }
 
-            // OUTPUT_PROTECTION is handled separately by posting an application message (not a pipeline error)
+            // OUTPUT_PROTECTION is sent once when output protection (HDCP) is lost. Restore is reported separately
+            // (notifyVideoData / notifyAudioData), where the HDCPProtectionFailure application message is posted.
             if (firebolt::rialto::PlaybackError::OUTPUT_PROTECTION == error)
             {
-                GST_WARNING("HDCP output protection failure, posting HDCPProtectionFailure application message");
-                GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
-                                                          "HDCP Output Protection Error", "error", G_TYPE_STRING,
-                                                          toString(error), nullptr);
-                GstMessage *message =
-                    gst_message_new_application(GST_OBJECT_CAST(sourceIt->second.m_rialtoSink), hdcpMsg);
-                result = gst_element_post_message(GST_ELEMENT_CAST(sourceIt->second.m_rialtoSink), message);
-                if (!result)
+                if (!isOutputProtectionReported(sourceIt->second.m_delegate))
                 {
-                    GST_WARNING("Failed to post HDCPProtectionFailure application message");
+                    GST_WARNING_OBJECT(sourceIt->second.m_rialtoSink,
+                                       "Output protection restricted on %s sink, not reported "
+                                       "(report-output-protection is FALSE)",
+                                       toString(sourceIt->second.getType()));
+                    result = true;
+                    return;
                 }
+                GST_ERROR_OBJECT(sourceIt->second.m_rialtoSink, "Output protection restricted on %s sink",
+                                 toString(sourceIt->second.getType()));
+                sourceIt->second.m_delegate->handleError("Output protection (HDCP) restricted, protected frames are "
+                                                         "dropped",
+                                                         GST_STREAM_ERROR_DECRYPT);
+                result = true;
             }
             else
             {
@@ -1177,6 +1471,28 @@ bool GStreamerMSEMediaPlayerClient::handlePlaybackError(int sourceId, firebolt::
     return result;
 }
 
+bool GStreamerMSEMediaPlayerClient::handleOutputRestrictionCleared(firebolt::rialto::MediaSourceType type)
+{
+    bool result = false;
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            auto sourceIt = std::find_if(m_attachedSources.begin(), m_attachedSources.end(),
+                                         [type](const auto &source) { return source.second.getType() == type; });
+            if (sourceIt == m_attachedSources.end())
+            {
+                return;
+            }
+            GST_WARNING_OBJECT(sourceIt->second.m_rialtoSink,
+                               "Output protection restored on %s sink, posting HDCPProtectionFailure application "
+                               "message",
+                               toString(type));
+            result = postHdcpProtectionFailure(sourceIt->second.m_rialtoSink);
+        });
+
+    return result;
+}
+
 firebolt::rialto::AddSegmentStatus GStreamerMSEMediaPlayerClient::addSegment(
     unsigned int needDataRequestId, const std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSegment> &mediaSegment)
 {
@@ -1186,9 +1502,9 @@ firebolt::rialto::AddSegmentStatus GStreamerMSEMediaPlayerClient::addSegment(
 
 BufferPuller::BufferPuller(const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory, GstElement *rialtoSink,
                            const std::shared_ptr<BufferParser> &bufferParser,
-                           const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
-    : m_queue{messageQueueFactory->createMessageQueue()}, m_rialtoSink(rialtoSink), m_bufferParser(bufferParser),
-      m_delegate{delegate}
+                           const std::shared_ptr<IPullModePlaybackDelegate> &delegate, bool videoParkEnabled)
+    : m_videoParkEnabled{videoParkEnabled}, m_rialtoSink{rialtoSink}, m_bufferParser{bufferParser},
+      m_delegate{delegate}, m_queue{messageQueueFactory->createMessageQueue()}
 {
 }
 
@@ -1203,57 +1519,96 @@ void BufferPuller::stop()
 }
 
 bool BufferPuller::requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                                     GStreamerMSEMediaPlayerClient *player)
+                                     GStreamerMSEMediaPlayerClient *player, PullModeRequestPark &requestPark)
 {
-    return m_queue->postMessage(std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId, m_rialtoSink,
-                                                                    m_bufferParser, *m_queue, player, m_delegate));
+    auto message = std::make_shared<PullBufferMessage>(sourceId, frameCount, needDataRequestId, m_rialtoSink,
+                                                       m_bufferParser, player, m_delegate, requestPark.request());
+    return requestPark.postPull(m_queue, *m_delegate, message);
 }
 
 HaveDataMessage::HaveDataMessage(firebolt::rialto::MediaSourceStatus status, int sourceId,
-                                 unsigned int needDataRequestId, GStreamerMSEMediaPlayerClient *player)
-    : m_status(status), m_sourceId(sourceId), m_needDataRequestId(needDataRequestId), m_player(player)
+                                 unsigned int needDataRequestId, GStreamerMSEMediaPlayerClient *player,
+                                 const std::shared_ptr<ParkedNeedDataRequest> &parkedRequest)
+    : m_status(status), m_sourceId(sourceId), m_needDataRequestId(needDataRequestId), m_player(player),
+      m_parkedRequest{parkedRequest}
 {
 }
 
 void HaveDataMessage::handle()
 {
-    if (m_player->m_attachedSources.find(m_sourceId) == m_player->m_attachedSources.end())
+    if (m_parkedRequest && m_parkedRequest->cancelled)
+        return;
+    auto sourceIt = m_player->m_attachedSources.find(m_sourceId);
+    if (sourceIt == m_player->m_attachedSources.end())
     {
         GST_WARNING("Source id %d is invalid", m_sourceId);
         return;
     }
+
+    if (m_parkedRequest && (m_player->m_stoppingParkedRequests ||
+                            !sourceIt->second.m_requestPark.complete(*sourceIt->second.m_delegate, m_parkedRequest)))
+        return;
 
     m_player->m_clientBackend->haveData(m_status, m_needDataRequestId);
 }
 
 PullBufferMessage::PullBufferMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId,
                                      GstElement *rialtoSink, const std::shared_ptr<BufferParser> &bufferParser,
-                                     IMessageQueue &pullerQueue, GStreamerMSEMediaPlayerClient *player,
-                                     const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
+                                     GStreamerMSEMediaPlayerClient *player,
+                                     const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
+                                     const std::shared_ptr<ParkedNeedDataRequest> &parkedRequest)
     : m_sourceId(sourceId), m_frameCount(frameCount), m_needDataRequestId(needDataRequestId), m_rialtoSink(rialtoSink),
-      m_bufferParser(bufferParser), m_pullerQueue(pullerQueue), m_player(player), m_delegate{delegate}
+      m_bufferParser(bufferParser), m_player(player), m_delegate{delegate}, m_parkedRequest{parkedRequest}
 {
+}
+
+bool PullBufferMessage::isCancelled()
+{
+    return m_parkedRequest && (m_parkedRequest->cancelled || m_player->m_stoppingParkedRequests);
+}
+
+bool PullBufferMessage::popSample(IPullModePlaybackDelegate &delegate, const GstRefSample &sample)
+{
+    if (isCancelled())
+        return false;
+    if (m_parkedRequest)
+        return delegate.popSampleIfActive(sample, m_parkedRequest->cancelled);
+
+    delegate.popSample();
+    return true;
 }
 
 void PullBufferMessage::handle()
 {
+    if (isCancelled())
+        return;
+    auto delegate = m_delegate.lock();
+    if (!delegate)
+        return;
+
     bool isEos = false;
     bool isNoSpace{false};
     unsigned int addedSegments = 0;
 
+    ParkedPullProgress progress{m_player->m_flushAndDataSynchronizer, m_parkedRequest};
+
     for (unsigned int frame = 0; frame < m_frameCount; ++frame)
     {
-        if (!m_delegate->isReadyToSendData())
+        if (isCancelled())
+            return;
+
+        if (!delegate->isReadyToSendData())
         {
             GST_INFO_OBJECT(m_rialtoSink, "Not ready to send data - segment or eos not received yet");
             break;
         }
-        GstRefSample sample = m_delegate->getFrontSample();
+        GstRefSample sample = delegate->getFrontSample();
         if (!sample)
         {
-            if (m_delegate->isEos())
+            if (delegate->isEos())
             {
                 isEos = true;
+                progress.markConsumed();
             }
             else
             {
@@ -1270,7 +1625,8 @@ void PullBufferMessage::handle()
         if (!gst_buffer_map(buffer, &map, GST_MAP_READ))
         {
             GST_ERROR_OBJECT(m_rialtoSink, "Could not map buffer");
-            m_delegate->popSample();
+            if (!popSample(*delegate, sample))
+                return;
             continue;
         }
 
@@ -1280,24 +1636,42 @@ void PullBufferMessage::handle()
         {
             GST_ERROR_OBJECT(m_rialtoSink, "No data returned from the parser");
             gst_buffer_unmap(buffer, &map);
-            m_delegate->popSample();
+            if (!popSample(*delegate, sample))
+                return;
             continue;
         }
 
-        firebolt::rialto::AddSegmentStatus addSegmentStatus = m_player->addSegment(m_needDataRequestId, mseData);
-        if (addSegmentStatus == firebolt::rialto::AddSegmentStatus::NO_SPACE)
+        if (isCancelled())
         {
             gst_buffer_unmap(buffer, &map);
+            return;
+        }
+
+        firebolt::rialto::AddSegmentStatus addSegmentStatus = m_player->addSegment(m_needDataRequestId, mseData);
+        gst_buffer_unmap(buffer, &map);
+        if (isCancelled())
+            return;
+
+        // The server may have invalidated the tracked request before the client sees cancellation.
+        if (m_parkedRequest && addSegmentStatus == firebolt::rialto::AddSegmentStatus::ERROR)
+            break;
+        if (addSegmentStatus == firebolt::rialto::AddSegmentStatus::NO_SPACE)
+        {
             GST_INFO_OBJECT(m_rialtoSink, "There's no space to add sample");
             isNoSpace = true;
             break;
         }
 
-        gst_buffer_unmap(buffer, &map);
-        m_delegate->popSample();
+        if (!popSample(*delegate, sample))
+            return;
         addedSegments++;
+        progress.markConsumed();
     }
 
+    if (isCancelled())
+        return;
+
+    progress.publish();
     firebolt::rialto::MediaSourceStatus status = firebolt::rialto::MediaSourceStatus::OK;
     if (isEos)
     {
@@ -1311,13 +1685,14 @@ void PullBufferMessage::handle()
     {
         status = firebolt::rialto::MediaSourceStatus::NO_SPACE_FOR_SAMPLES;
     }
-    if (firebolt::rialto::MediaSourceStatus::OK == status || firebolt::rialto::MediaSourceStatus::EOS == status)
+    if (!m_parkedRequest &&
+        (status == firebolt::rialto::MediaSourceStatus::OK || status == firebolt::rialto::MediaSourceStatus::EOS))
     {
         m_player->getFlushAndDataSynchronizer().notifyDataPushed(m_sourceId);
     }
 
     m_player->m_backendQueue->postMessage(
-        std::make_shared<HaveDataMessage>(status, m_sourceId, m_needDataRequestId, m_player));
+        std::make_shared<HaveDataMessage>(status, m_sourceId, m_needDataRequestId, m_player, m_parkedRequest));
 }
 
 NeedDataMessage::NeedDataMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId,
@@ -1328,13 +1703,7 @@ NeedDataMessage::NeedDataMessage(int sourceId, size_t frameCount, unsigned int n
 
 void NeedDataMessage::handle()
 {
-    if (!m_player->requestPullBuffer(m_sourceId, m_frameCount, m_needDataRequestId))
-    {
-        GST_ERROR("Failed to pull buffer for sourceId=%d and NeedDataRequestId %u", m_sourceId, m_needDataRequestId);
-        m_player->m_backendQueue->postMessage(
-            std::make_shared<HaveDataMessage>(firebolt::rialto::MediaSourceStatus::ERROR, m_sourceId,
-                                              m_needDataRequestId, m_player));
-    }
+    m_player->handleNeedData(m_sourceId, m_frameCount, m_needDataRequestId);
 }
 
 PlaybackStateMessage::PlaybackStateMessage(firebolt::rialto::PlaybackState state, GStreamerMSEMediaPlayerClient *player)
@@ -1383,6 +1752,20 @@ void FirstFrameReceivedMessage::handle()
     if (!m_player->handleFirstFrameReceived(m_sourceId))
     {
         GST_ERROR("Failed to handle first frame received for sourceId=%d", m_sourceId);
+    }
+}
+
+OutputRestrictionClearedMessage::OutputRestrictionClearedMessage(firebolt::rialto::MediaSourceType type,
+                                                                 GStreamerMSEMediaPlayerClient *player)
+    : m_type(type), m_player(player)
+{
+}
+
+void OutputRestrictionClearedMessage::handle()
+{
+    if (!m_player->handleOutputRestrictionCleared(m_type))
+    {
+        GST_ERROR("Failed to handle output restriction cleared for %s", toString(m_type));
     }
 }
 

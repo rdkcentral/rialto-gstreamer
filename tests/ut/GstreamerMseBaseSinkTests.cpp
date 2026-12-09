@@ -18,6 +18,7 @@
 
 #include "Matchers.h"
 #include "PlaybinStub.h"
+#include "PullModePlaybackDelegateMock.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGstTest.h"
 
@@ -27,6 +28,7 @@ using testing::Invoke;
 using testing::Return;
 using testing::SaveArg;
 using testing::SetArgReferee;
+using testing::StrictMock;
 
 namespace
 {
@@ -41,6 +43,11 @@ constexpr gint64 kStart{12};
 constexpr gint64 kStop{0};
 constexpr bool kResetTime{true};
 constexpr char kUpstreamStubKey[]{"rialto-ut-upstream-stub"};
+
+MATCHER_P(BooleanGValueMatcher, expected, "")
+{
+    return arg && G_VALUE_HOLDS_BOOLEAN(arg) && (g_value_get_boolean(arg) == expected);
+}
 
 struct UpstreamQueryStub
 {
@@ -318,6 +325,80 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldGetStatsProperty)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseBaseSinkTests, ShouldGetFrameCountersProperty)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    GstElement *pipeline = createPipelineWithSink(audioSink);
+
+    setPausedState(pipeline, audioSink);
+    const int32_t kSourceId{audioSourceWillBeAttached(createAudioMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createAudioCaps()};
+    setCaps(audioSink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _, _, _, _))
+        .WillOnce(DoAll(SetArgReferee<1>(100u), SetArgReferee<2>(7u), SetArgReferee<3>(3u), SetArgReferee<4>(12345u),
+                        Return(true)));
+
+    GstStructure *frameCounters{nullptr};
+    g_object_get(audioSink, "frame-counters", &frameCounters, nullptr);
+    ASSERT_NE(frameCounters, nullptr);
+
+    guint64 rendered{0};
+    guint64 dropped{0};
+    guint64 corrupted{0};
+    guint64 timestamp{0};
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "rendered", &rendered));
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "dropped", &dropped));
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "corrupted", &corrupted));
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "timestamp", &timestamp));
+    EXPECT_EQ(rendered, 100u);
+    EXPECT_EQ(dropped, 7u);
+    EXPECT_EQ(corrupted, 3u);
+    EXPECT_EQ(timestamp, 12345u);
+
+    gst_structure_free(frameCounters);
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldFailToGetFrameCountersPropertyWithoutClient)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+
+    GstStructure *frameCounters{nullptr};
+    g_object_get(audioSink, "frame-counters", &frameCounters, nullptr);
+    EXPECT_EQ(frameCounters, nullptr);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldFailToGetFrameCountersPropertyWhenClientReturnsNoData)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    GstElement *pipeline = createPipelineWithSink(audioSink);
+
+    setPausedState(pipeline, audioSink);
+    const int32_t kSourceId{audioSourceWillBeAttached(createAudioMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createAudioCaps()};
+    setCaps(audioSink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _, _, _, _)).WillOnce(Return(false));
+
+    GstStructure *frameCounters{nullptr};
+    g_object_get(audioSink, "frame-counters", &frameCounters, nullptr);
+    EXPECT_EQ(frameCounters, nullptr);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseBaseSinkTests, ShouldFailToGetStatsProperty)
 {
     RialtoMSEBaseSink *audioSink = createAudioSink();
@@ -465,6 +546,85 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetStreamsNumberProperty)
     int value{0};
     g_object_get(audioSink, "streams-number", &value, nullptr);
     EXPECT_EQ(value, kNumOfStreams);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldSetAndGetReportOutputProtectionProperty)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+
+    gboolean value{TRUE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_FALSE(value);
+
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_TRUE(value);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldReturnDefaultReportOutputProtectionPropertyWithoutDelegate)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+
+    gboolean value{TRUE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_FALSE(value);
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldForwardReportOutputProtectionPropertyToCurrentDelegate)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+    auto delegate{std::make_shared<StrictMock<PullModePlaybackDelegateMock>>()};
+    rialto_mse_base_sink_initialise_delegate(audioSink, delegate);
+
+    EXPECT_CALL(*delegate, setProperty(IPlaybackDelegate::Property::ReportOutputProtection, BooleanGValueMatcher(TRUE)));
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldApplyReportOutputProtectionPropertySetBeforeReady)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSinkWithoutDelegate();
+
+    // Set in NULL state: queued and applied to the delegate created on NULL->READY
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_READY));
+
+    gboolean value{FALSE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_TRUE(value);
+
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseBaseSinkTests, ShouldResetReportOutputProtectionPropertyWithNewDelegate)
+{
+    // Like the other sink properties, the value lives in the delegate, which is recreated on NULL->READY
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    g_object_set(audioSink, "report-output-protection", TRUE, nullptr);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_READY));
+
+    gboolean value{TRUE};
+    g_object_get(audioSink, "report-output-protection", &value, nullptr);
+    EXPECT_FALSE(value);
 
     gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
     gst_object_unref(audioSink);

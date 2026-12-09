@@ -267,6 +267,20 @@ sequenceDiagram
 
 Video buffers are pushed into the sink by the upstream GStreamer element through the pad chain function, and `PullModePlaybackDelegate` queues each buffer as a `GstSample`. When the video sink receives a `notifyNeedMediaData` callback from the Rialto server, it is enqueued on the `MessageQueue`. The worker thread dequeues it, posts a `PullBufferMessage` to the `BufferPuller` queue, which dequeues a buffered `GstSample` from the delegate, parses it using `VideoBufferParser`, and calls `addSegment` followed by `haveData` on the Rialto pipeline backend.
 
+For video with `immediate-output=true`, empty requests are parked by default once the stream segment is available. Registering the wake callback and checking the sample queue happen under the same mutex. Frame arrival, EOS, or disabling immediate output posts the saved message directly to the puller queue. Neither queue thread waits for a frame, and waking a request adds no backend queue hop.
+
+Create `/opt/rialto-disable-video-park` to disable parking, or remove it to enable parking. Only the marker's presence matters. The marker is checked when each video source is attached; restart playback to apply a change. `RIALTO_VIDEO_PARK` is no longer used. Audio and video without immediate output keep the ordinary pull behavior.
+
+Each tracked request has an identity and cancellation token. Duplicate requests are coalesced, replacements invalidate older work, and cancellation, successful flush, source removal, stop and shutdown disarm pending work. Queued pull and completion messages check their token so they cannot act on a replacement source. Sample removal checks both cancellation and sample identity under the sink mutex. A failed server flush preserves a valid pending request, or answers it with `NO_AVAILABLE_SAMPLES` if the sink already invalidated it. Ordinary PAUSED and PLAYING transitions preserve pending requests for preroll.
+
+`PullModeRequestPark` owns the tracked request for each attached source on the backend queue. It registers the wake callback with the delegate and posts ready work to the puller queue. The callback retains the request and message and refers to the queue through a weak pointer. The delegate owns the samples and uses the parking module's wakeup state under the sink mutex. The module's progress guard publishes tracked progress from the puller thread.
+
+The flush synchronizer assigns a new generation on source attachment and at the start of each flush. A tracked pull records its generation when the request is created and reports progress when it consumes a frame or observes EOS, even if cancellation suppresses its IPC completion. Progress applies only to a matching source and generation after the flush has ended. A rejected flush releases its synchronization barrier and leaves any valid pending request armed.
+
+Cancellation regression validation (based on rebased PR head `25c6008`): both consumed-frame cancellation tests reproduced an audio synchronization wait timeout before the fix. With the fix, all 476 focused tests passed, the native plugin built, and `gst-inspect-1.0` loaded its four sink factories. Coverage includes cancellation after consumption and EOS, cancellation during a partial batch, stale flush generations, source ID reuse, failed flushes, and requests that make no progress. Device playback and Netflix validation have not been rerun for this fix.
+
+Original parking validation: the native plugin built and 314 focused tests passed, including marker control, direct wakeup, cancellation during delivery, source reuse, conditional sample removal, EOS, flush failure and shutdown. One fresh 10-second 720p60 jitter comparison (seed 1, first second excluded, fakesinks) measured p95 arrival-to-server-appsrc latency of 2.049 ms for the original park implementation and 2.099 ms for this implementation. Both delivered all 600 frames with no empty polls or reported drops. These are native VM submission measurements; target presentation and concurrent lifecycle behavior still require device validation.
+
 ```mermaid
 sequenceDiagram
     participant GSTPipeline as GStreamer Pipeline
@@ -479,6 +493,7 @@ Hardware-level operations are handled by the Rialto server. The Rialto Client AP
 | `rectangle`          | GObject property (string)               | `"0,0,1920,1080"` | Video display rectangle as `"x,y,width,height"` forwarded to the Rialto server.                                                                                                                                                                           |
 | `frame-step-on-preroll` | GObject property (bool)            | false             | Video sink. Allow frame stepping on preroll into pause (issues `renderFrame()`).
 | `report-decode-errors` | GObject property (bool, write-only) | false             | Video sink. Enable reporting of decode errors via `setReportDecodeErrors()`.
+| `report-output-protection` | GObject property (bool)          | false             | Audio and video sinks. Not forwarded to the Rialto server. `false`: output protection (HDCP) loss is not reported; protected frames are dropped silently. `true`: one `GST_STREAM_ERROR_DECRYPT` error per loss. In both cases restoring output protection posts the `HDCPProtectionFailure` application message.
 | `show-video-window`   | GObject property (bool, write-only) | true               | Video sink. Make the video window visible (`true`) or hidden (`false`).
 | `queued-frames`       | GObject property (uint, read-only)  | 0                  | Video sink. Number of frames currently queued in the decoder.
 | `is-master`           | GObject property (bool, read-only)  | true               | Video sink. Whether the platform is video master.

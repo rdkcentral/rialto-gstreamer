@@ -18,6 +18,7 @@
 
 #include "PullModePlaybackDelegate.h"
 #include "ControlBackend.h"
+#include "GStreamerMSEUtils.h"
 #include "GstreamerCatLog.h"
 #include "RialtoGStreamerMSEBaseSink.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
@@ -99,6 +100,7 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
+    m_parkedPullWakeup.cancel();
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
     {
@@ -367,6 +369,11 @@ void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *v
         m_hasDrm = g_value_get_boolean(value) != FALSE;
         break;
     }
+    case Property::ReportOutputProtection:
+    {
+        m_reportOutputProtection = g_value_get_boolean(value) != FALSE;
+        break;
+    }
     case Property::EnableLastSample:
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
@@ -377,6 +384,27 @@ void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *v
             {
                 gst_buffer_unref(m_lastBuffer);
                 m_lastBuffer = nullptr;
+            }
+        }
+        break;
+    }
+    case Property::MetricSubscription:
+    {
+        const guint flags{g_value_get_flags(value)};
+        std::lock_guard<std::mutex> lock(m_metricSubscriptionMutex);
+        std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+        if (!client)
+        {
+            GST_DEBUG_OBJECT(m_sink, "Metric subscription setting enqueued");
+            m_queuedMetricSubscription = flags;
+        }
+        else
+        {
+            // A direct set is newer than anything still queued, so it must not be replayed on attach
+            m_queuedMetricSubscription.reset();
+            if (!client->setMetricSubscription(flags))
+            {
+                GST_ERROR_OBJECT(m_sink, "Could not set metric-subscription");
             }
         }
         break;
@@ -410,6 +438,11 @@ void PullModePlaybackDelegate::getProperty(const Property &type, GValue *value)
         g_value_set_boolean(value, m_hasDrm ? TRUE : FALSE);
         break;
     }
+    case Property::ReportOutputProtection:
+    {
+        g_value_set_boolean(value, m_reportOutputProtection ? TRUE : FALSE);
+        break;
+    }
     case Property::Stats:
     {
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
@@ -433,6 +466,30 @@ void PullModePlaybackDelegate::getProperty(const Property &type, GValue *value)
         }
         break;
     }
+    case Property::FrameCounters:
+    {
+        std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+        if (!client)
+        {
+            GST_ERROR_OBJECT(m_sink, "Could not get the media player client");
+            break;
+        }
+
+        FrameCounters counters{};
+        if (client->getFrameCounters(m_sourceId, counters))
+        {
+            GstStructure *frameCounters{
+                gst_structure_new("frame-counters", "rendered", G_TYPE_UINT64, counters.renderedFrames, "dropped",
+                                  G_TYPE_UINT64, counters.droppedFrames, "corrupted", G_TYPE_UINT64,
+                                  counters.corruptedFrames, "timestamp", G_TYPE_UINT64, counters.timestamp, nullptr)};
+            g_value_set_pointer(value, frameCounters);
+        }
+        else
+        {
+            GST_ERROR_OBJECT(m_sink, "No frame counters returned from client");
+        }
+        break;
+    }
     case Property::EnableLastSample:
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
@@ -443,6 +500,20 @@ void PullModePlaybackDelegate::getProperty(const Property &type, GValue *value)
     {
         // Mutex inside getLastSample function
         gst_value_take_sample(value, getLastSample());
+        break;
+    }
+    case Property::MetricSubscription:
+    {
+        std::lock_guard<std::mutex> lock(m_metricSubscriptionMutex);
+        if (m_queuedMetricSubscription)
+        {
+            g_value_set_flags(value, *m_queuedMetricSubscription);
+        }
+        else
+        {
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            g_value_set_flags(value, client ? client->getMetricSubscriptionFlags() : 0);
+        }
         break;
     }
     default:
@@ -669,6 +740,7 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
+        m_parkedPullWakeup.wake();
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
         if (client)
         {
@@ -918,7 +990,10 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
 
     GstSample *sample = gst_sample_new(buffer, m_caps, &m_lastSegment, nullptr);
     if (sample)
+    {
         m_samples.push(sample);
+        m_parkedPullWakeup.wake();
+    }
     else
         GST_ERROR_OBJECT(m_sink, "Failed to create a sample");
 
@@ -933,6 +1008,35 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     gst_buffer_unref(buffer);
 
     return GST_FLOW_OK;
+}
+
+VideoPullAvailability PullModePlaybackDelegate::prepareVideoPull(std::function<void()> wake,
+                                                                 std::weak_ptr<std::atomic<bool>> cancelled)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    if (!m_parkImmediateOutput || m_isServerFlushOngoing || m_isSinkFlushOngoing)
+        return VideoPullAvailability::ORDINARY;
+
+    m_parkedPullWakeup.trackCancellation(std::move(cancelled));
+    if (m_isEos || !m_segmentSet || !m_samples.empty())
+        return VideoPullAvailability::READY;
+
+    m_parkedPullWakeup.arm(std::move(wake));
+    return VideoPullAvailability::PARKED;
+}
+
+void PullModePlaybackDelegate::clearParkedPull()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_parkedPullWakeup.clear();
+}
+
+void PullModePlaybackDelegate::setParkImmediateOutput(bool immediateOutput)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_parkImmediateOutput = immediateOutput;
+    if (!immediateOutput)
+        m_parkedPullWakeup.wake();
 }
 
 GstRefSample PullModePlaybackDelegate::getFrontSample() const
@@ -959,6 +1063,20 @@ GstRefSample PullModePlaybackDelegate::getFrontSample() const
 void PullModePlaybackDelegate::popSample()
 {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
+    popSampleUnlocked();
+}
+
+bool PullModePlaybackDelegate::popSampleIfActive(const GstRefSample &sample, const std::atomic<bool> &cancelled)
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    if (cancelled || m_samples.empty() || m_samples.front() != sample.get())
+        return false;
+    popSampleUnlocked();
+    return true;
+}
+
+void PullModePlaybackDelegate::popSampleUnlocked()
+{
     if (!m_samples.empty())
     {
         gst_sample_unref(m_samples.front());
@@ -998,6 +1116,22 @@ bool PullModePlaybackDelegate::attachToMediaClientAndSetStreamsNumber(const uint
     gchar *parentObjectName = gst_object_get_name(parentObject);
     GST_INFO_OBJECT(m_sink, "Attached media player client with parent %s(%p)", parentObjectName, parentObject);
     g_free(parentObjectName);
+
+    {
+        std::lock_guard<std::mutex> lock(m_metricSubscriptionMutex);
+        if (m_queuedMetricSubscription)
+        {
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                if (!client->setMetricSubscription(*m_queuedMetricSubscription))
+                {
+                    GST_ERROR_OBJECT(m_sink, "Could not set queued metric-subscription");
+                }
+            }
+            m_queuedMetricSubscription.reset();
+        }
+    }
 
     return setStreamsNumber(parentObject);
 }

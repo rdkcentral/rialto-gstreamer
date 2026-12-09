@@ -21,8 +21,10 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -41,6 +43,7 @@
 #include "IPullModePlaybackDelegate.h"
 #include "MediaCommon.h"
 #include "MediaPlayerClientBackendInterface.h"
+#include "PullModeRequestPark.h"
 #include "RialtoGStreamerMSEBaseSink.h"
 
 #define DEFAULT_MAX_VIDEO_WIDTH 3840
@@ -58,28 +61,39 @@ enum class ClientState
     PLAYING
 };
 
+struct FrameCounters
+{
+    uint64_t renderedFrames{0};
+    uint64_t droppedFrames{0};
+    uint64_t corruptedFrames{0};
+    uint64_t timestamp{0};
+};
+
 class BufferPuller
 {
 public:
     BufferPuller(const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory, GstElement *rialtoSink,
                  const std::shared_ptr<BufferParser> &bufferParser,
-                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate, bool videoParkEnabled);
 
     void start();
     void stop();
+    bool isVideoParkEnabled() const { return m_videoParkEnabled; }
     bool requestPullBuffer(int sourceId, size_t frameCount, unsigned int needDataRequestId,
-                           GStreamerMSEMediaPlayerClient *player);
+                           GStreamerMSEMediaPlayerClient *player, PullModeRequestPark &requestPark);
 
 private:
-    std::unique_ptr<IMessageQueue> m_queue;
+    const bool m_videoParkEnabled;
     GstElement *m_rialtoSink;
     std::shared_ptr<BufferParser> m_bufferParser;
     std::shared_ptr<IPullModePlaybackDelegate> m_delegate;
+    std::shared_ptr<IMessageQueue> m_queue;
 };
 
 class AttachedSource
 {
     friend class GStreamerMSEMediaPlayerClient;
+    friend class HaveDataMessage;
 
 public:
     AttachedSource(RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<BufferPuller> &puller,
@@ -97,6 +111,7 @@ private:
     std::shared_ptr<BufferPuller> m_bufferPuller;
     std::shared_ptr<IPullModePlaybackDelegate> m_delegate;
     std::unordered_set<uint32_t> m_ongoingNeedDataRequests;
+    PullModeRequestPark m_requestPark;
     firebolt::rialto::MediaSourceType m_type = firebolt::rialto::MediaSourceType::UNKNOWN;
     int64_t m_position = 0;
     bool m_isFlushing = false;
@@ -107,7 +122,8 @@ class HaveDataMessage : public Message
 {
 public:
     HaveDataMessage(firebolt::rialto::MediaSourceStatus status, int sourceId, unsigned int needDataRequestId,
-                    GStreamerMSEMediaPlayerClient *player);
+                    GStreamerMSEMediaPlayerClient *player,
+                    const std::shared_ptr<ParkedNeedDataRequest> &parkedRequest = nullptr);
     void handle() override;
 
 private:
@@ -115,25 +131,31 @@ private:
     int m_sourceId;
     unsigned int m_needDataRequestId;
     GStreamerMSEMediaPlayerClient *m_player;
+    std::shared_ptr<ParkedNeedDataRequest> m_parkedRequest;
 };
 
 class PullBufferMessage : public Message
 {
 public:
     PullBufferMessage(int sourceId, size_t frameCount, unsigned int needDataRequestId, GstElement *rialtoSink,
-                      const std::shared_ptr<BufferParser> &bufferParser, IMessageQueue &pullerQueue,
-                      GStreamerMSEMediaPlayerClient *player, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+                      const std::shared_ptr<BufferParser> &bufferParser, GStreamerMSEMediaPlayerClient *player,
+                      const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
+                      const std::shared_ptr<ParkedNeedDataRequest> &parkedRequest);
     void handle() override;
+    void clearParkedRequest() { m_parkedRequest.reset(); }
 
 private:
+    bool isCancelled();
+    bool popSample(IPullModePlaybackDelegate &delegate, const GstRefSample &sample);
+
     int m_sourceId;
     size_t m_frameCount;
     unsigned int m_needDataRequestId;
     GstElement *m_rialtoSink;
     std::shared_ptr<BufferParser> m_bufferParser;
-    IMessageQueue &m_pullerQueue;
     GStreamerMSEMediaPlayerClient *m_player;
-    std::shared_ptr<IPullModePlaybackDelegate> m_delegate;
+    std::weak_ptr<IPullModePlaybackDelegate> m_delegate;
+    std::shared_ptr<ParkedNeedDataRequest> m_parkedRequest;
 };
 
 class NeedDataMessage : public Message
@@ -192,6 +214,17 @@ public:
 
 private:
     int m_sourceId;
+    GStreamerMSEMediaPlayerClient *m_player;
+};
+
+class OutputRestrictionClearedMessage : public Message
+{
+public:
+    OutputRestrictionClearedMessage(firebolt::rialto::MediaSourceType type, GStreamerMSEMediaPlayerClient *player);
+    void handle() override;
+
+private:
+    firebolt::rialto::MediaSourceType m_type;
     GStreamerMSEMediaPlayerClient *m_player;
 };
 
@@ -259,7 +292,8 @@ public:
     GStreamerMSEMediaPlayerClient(
         const std::shared_ptr<IMessageQueueFactory> &messageQueueFactory,
         const std::shared_ptr<firebolt::rialto::client::MediaPlayerClientBackendInterface> &MediaPlayerClientBackend,
-        const uint32_t maxVideoWidth, const uint32_t maxVideoHeight, bool isLive);
+        const uint32_t maxVideoWidth, const uint32_t maxVideoHeight, bool isLive,
+        const char *videoParkDisableFile = "/opt/rialto-disable-video-park");
     virtual ~GStreamerMSEMediaPlayerClient();
 
     void notifyDuration(int64_t duration) override;
@@ -278,6 +312,7 @@ public:
     void notifyPlaybackError(int32_t sourceId, firebolt::rialto::PlaybackError error) override;
     void notifySourceFlushed(int32_t sourceId) override;
     void notifyPlaybackInfo(const firebolt::rialto::PlaybackInfo &playbackInfo) override;
+    void notifyMetric(const firebolt::rialto::MetricEvent &metric) override;
 
     int64_t getPosition(int32_t sourceId);
     bool getDuration(int64_t &duration);
@@ -286,6 +321,12 @@ public:
     bool getImmediateOutput(int32_t sourceId, bool &immediateOutput);
     bool getQueuedFrames(int32_t sourceId, uint32_t &queuedFrames);
     bool getStats(int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames);
+    bool getFrameCounters(int32_t sourceId, firebolt::rialto::VideoFrameCounters &out) const;
+    bool getFrameCounters(int32_t sourceId, FrameCounters &out) const;
+    void onMetricEvent(int32_t sourceId, const firebolt::rialto::MetricEvent &event);
+    void postMetricEventOnBus(int32_t sourceId, const firebolt::rialto::MetricEvent &event);
+    bool setMetricSubscription(guint flags);
+    guint getMetricSubscriptionFlags();
 
     firebolt::rialto::AddSegmentStatus
     addSegment(unsigned int needDataRequestId,
@@ -313,11 +354,11 @@ public:
     void setVideoRectangle(const std::string &rectangleString);
     std::string getVideoRectangle();
 
-    bool requestPullBuffer(int streamId, size_t frameCount, unsigned int needDataRequestId);
     bool handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo);
     bool handleBufferUnderflow(int sourceId);
     bool handleFirstFrameReceived(int sourceId);
     bool handlePlaybackError(int sourceId, firebolt::rialto::PlaybackError error);
+    bool handleOutputRestrictionCleared(firebolt::rialto::MediaSourceType type);
     void stopStreaming();
     void destroyClientBackend();
     bool renderFrame();
@@ -347,6 +388,7 @@ private:
     bool areAllStreamsAttached();
     void sendAllSourcesAttachedIfPossibleInternal();
     bool checkIfAllAttachedSourcesInStates(const std::vector<ClientState> &states);
+    void handleNeedData(int sourceId, size_t frameCount, uint32_t requestId);
 
     std::unique_ptr<IMessageQueue> m_backendQueue;
     std::shared_ptr<IMessageQueueFactory> m_messageQueueFactory;
@@ -354,7 +396,13 @@ private:
     int64_t m_position;
     int64_t m_duration;
     std::mutex m_playbackInfoMutex;
+    mutable std::mutex m_frameCountersMutex;
     std::unordered_map<int32_t, AttachedSource> m_attachedSources;
+    mutable std::map<int32_t, firebolt::rialto::VideoFrameCounters> m_lastCounters;
+    std::unordered_set<uint32_t> m_subscribedMetricTypes;
+    std::mutex m_metricSubscriptionMutex;
+    std::mutex m_metricSubscriptionSetMutex;
+    guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
     bool m_isStopping = false;
     int32_t m_audioStreams;
@@ -373,8 +421,10 @@ private:
     ClientState m_clientState = ClientState::IDLE;
     // To check if the backend message queue and pulling of data to serve backend is stopped or not
     bool m_streamingStopped;
+    std::atomic<bool> m_stoppingParkedRequests{false};
 
     const uint32_t m_maxWidth;
     const uint32_t m_maxHeight;
     const bool m_isLive;
+    const std::string m_videoParkDisableFile;
 };

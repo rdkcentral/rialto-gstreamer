@@ -17,7 +17,9 @@
  */
 
 #include "FlushAndDataSynchronizer.h"
+#include <chrono>
 #include <condition_variable>
+#include <future>
 #include <gtest/gtest.h>
 #include <mutex>
 #include <thread>
@@ -43,6 +45,22 @@ public:
     }
 
 protected:
+    void expectAudioWaitBlocked()
+    {
+        std::promise<void> started;
+        auto startedFuture = started.get_future();
+        auto wait = std::async(std::launch::async,
+                               [&]
+                               {
+                                   started.set_value();
+                                   m_sut.waitIfRequired(kAudioSourceId);
+                               });
+        EXPECT_EQ(startedFuture.wait_for(std::chrono::seconds{1}), std::future_status::ready);
+        EXPECT_EQ(wait.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
+        m_sut.notifyDataPushed(kVideoSourceId);
+        wait.get();
+    }
+
     FlushAndDataSynchronizer m_sut;
 };
 
@@ -162,4 +180,59 @@ TEST_F(FlushAndDataSynchronizerTests, ShouldWaitForDataPushOfSecondSource)
     EXPECT_FALSE(waitFinished);
     m_sut.notifyDataPushed(kVideoSourceId);
     waitingThread.join();
+}
+
+TEST_F(FlushAndDataSynchronizerTests, StaleProgressAndAbortCannotClearNewerFlush)
+{
+    const auto previousFlush = m_sut.beginFlush(kVideoSourceId);
+    m_sut.notifyFlushCompleted(kVideoSourceId);
+    const auto previousProgress = m_sut.captureProgressToken(kVideoSourceId);
+    ASSERT_TRUE(previousProgress);
+
+    m_sut.notifyFlushStarted(kVideoSourceId);
+    m_sut.abortFlush(previousFlush);
+    EXPECT_TRUE(m_sut.isAnySourceFlushing());
+
+    m_sut.notifyFlushCompleted(kVideoSourceId);
+    m_sut.notifyDataReceived(kVideoSourceId);
+    m_sut.notifyDataPushed(*previousProgress);
+    expectAudioWaitBlocked();
+}
+
+TEST_F(FlushAndDataSynchronizerTests, RemovedAndReusedSourceRejectsOldProgressAndAbort)
+{
+    const auto previousFlush = m_sut.beginFlush(kVideoSourceId);
+    m_sut.notifyFlushCompleted(kVideoSourceId);
+    const auto previousProgress = m_sut.captureProgressToken(kVideoSourceId);
+    ASSERT_TRUE(previousProgress);
+
+    m_sut.removeSource(kVideoSourceId);
+    m_sut.notifyDataPushed(*previousProgress);
+    m_sut.abortFlush(previousFlush);
+    EXPECT_FALSE(m_sut.captureProgressToken(kVideoSourceId));
+
+    m_sut.addSource(kVideoSourceId);
+    const auto reusedProgress = m_sut.captureProgressToken(kVideoSourceId);
+    ASSERT_TRUE(reusedProgress);
+    EXPECT_NE(reusedProgress->generation, previousProgress->generation);
+
+    m_sut.notifyFlushStarted(kVideoSourceId);
+    m_sut.abortFlush(previousFlush);
+    EXPECT_TRUE(m_sut.isAnySourceFlushing());
+
+    m_sut.notifyFlushCompleted(kVideoSourceId);
+    m_sut.notifyDataReceived(kVideoSourceId);
+    m_sut.notifyDataPushed(*previousProgress);
+    expectAudioWaitBlocked();
+}
+
+TEST_F(FlushAndDataSynchronizerTests, InFlightFlushDoesNotAcceptProgress)
+{
+    const auto flush = m_sut.beginFlush(kVideoSourceId);
+    EXPECT_FALSE(m_sut.captureProgressToken(kVideoSourceId));
+    m_sut.notifyDataPushed(flush);
+    EXPECT_TRUE(m_sut.isAnySourceFlushing());
+
+    m_sut.abortFlush(flush);
+    EXPECT_FALSE(m_sut.isAnySourceFlushing());
 }
