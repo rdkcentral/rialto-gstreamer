@@ -336,6 +336,7 @@ public:
     StateChangeResult play(int32_t sourceId);
     StateChangeResult pause(int32_t sourceId);
     void synchronizeSourceToPaused(int32_t sourceId);
+    void synchronizeSourceToPlaying(int32_t sourceId);
     void stop();
     void setPlaybackRate(double rate);
     void flush(int32_t sourceId, bool resetTime);

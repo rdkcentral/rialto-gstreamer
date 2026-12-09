@@ -128,7 +128,11 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 }
 
                 // Synchronize a successful retry with the sink state committed while attachment was failing.
-                if (GST_STATE(m_sink) == GST_STATE_PLAYING || GST_STATE_NEXT(m_sink) == GST_STATE_PLAYING)
+                if (GST_STATE(m_sink) == GST_STATE_PLAYING && GST_STATE_NEXT(m_sink) == GST_STATE_VOID_PENDING)
+                {
+                    client->synchronizeSourceToPlaying(m_sourceId);
+                }
+                else if (GST_STATE_NEXT(m_sink) == GST_STATE_PLAYING)
                 {
                     const StateChangeResult result{client->play(m_sourceId)};
                     if (result == StateChangeResult::NOT_ATTACHED)
