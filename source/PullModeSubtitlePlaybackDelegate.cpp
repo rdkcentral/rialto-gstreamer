@@ -57,6 +57,15 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_FLUSH_STOP:
+        if (m_sourceAttachFailed)
+        {
+            const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
+            m_isServerFlushOngoing = false;
+            m_isTimeResetOngoing = false;
+            return result;
+        }
+        break;
     case GST_EVENT_EOS:
         if (m_sourceAttachFailed)
         {
@@ -119,8 +128,12 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     }
                 }
 
-                // check if READY -> PAUSED was requested before source was attached
-                if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
+                // Synchronize a successful retry with the sink state committed while attachment was failing.
+                if (GST_STATE(m_sink) == GST_STATE_PLAYING || GST_STATE_NEXT(m_sink) == GST_STATE_PLAYING)
+                {
+                    client->play(m_sourceId);
+                }
+                else
                 {
                     client->pause(m_sourceId);
                 }
