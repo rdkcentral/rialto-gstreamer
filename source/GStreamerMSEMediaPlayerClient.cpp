@@ -829,10 +829,9 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                 {
                     m_failedSubtitleSinks.insert(rialtoSink);
                 }
-                else if (m_failedSubtitleSinks.erase(rialtoSink) == 0 && !m_failedSubtitleSinks.empty())
+                else
                 {
-                    // A different sink succeeded, so it replaces one failed subtitle.
-                    m_failedSubtitleSinks.erase(m_failedSubtitleSinks.begin());
+                    m_failedSubtitleSinks.erase(rialtoSink);
                 }
             }
 
