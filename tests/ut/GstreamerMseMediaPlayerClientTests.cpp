@@ -1550,9 +1550,14 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldStillEscalateAudioVideoErrorsAf
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPreserveSubtitleOutputProtectionNotification)
 {
     RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
     GstElement *pipeline = createPipelineWithSink(subtitleSink);
+    gst_bin_add(GST_BIN(pipeline), GST_ELEMENT_CAST(videoSink));
+
     bufferPullerWillBeCreated();
     attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
 
     expectPostMessage();
     m_sut->notifyVideoData(true);
