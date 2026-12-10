@@ -480,6 +480,67 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldFailToGetQueuedFramesProperty)
     gst_object_unref(videoSink);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldGetFrameCountersProperty)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+
+    firebolt::rialto::VideoFrameCounters counters{};
+    counters.renderedFrames = 100u;
+    counters.droppedFrames = 7u;
+    counters.corruptedFrames = 3u;
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _)).WillOnce(DoAll(SetArgReferee<1>(counters), Return(true)));
+
+    GstStructure *frameCounters{nullptr};
+    g_object_get(videoSink, "frame-counters", &frameCounters, nullptr);
+    ASSERT_NE(frameCounters, nullptr);
+
+    guint64 rendered{0};
+    guint64 dropped{0};
+    guint64 corrupted{0};
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "rendered", &rendered));
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "dropped", &dropped));
+    EXPECT_TRUE(gst_structure_get_uint64(frameCounters, "corrupted", &corrupted));
+    EXPECT_EQ(rendered, 100u);
+    EXPECT_EQ(dropped, 7u);
+    EXPECT_EQ(corrupted, 3u);
+
+    gst_structure_free(frameCounters);
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldFailToGetFrameCountersPropertyWhenClientReturnsNoData)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _)).WillOnce(Return(false));
+
+    GstStructure *frameCounters{nullptr};
+    g_object_get(videoSink, "frame-counters", &frameCounters, nullptr);
+    EXPECT_EQ(frameCounters, nullptr);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldFailToSetStreamSyncModePropertyOnRialtoFailure)
 {
     TestContext textContext = createPipelineWithVideoSinkAndSetToPaused();
