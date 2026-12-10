@@ -76,6 +76,7 @@ protected:
 
 private:
     void clearBuffersUnlocked();
+    void postAsyncDone();
     void copySegment(GstEvent *event);
     void setSegment();
     void changePlaybackRate(GstEvent *event);
@@ -92,7 +93,6 @@ private:
     void popSampleUnlocked();
 
 protected:
-    void postAsyncDone();
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
