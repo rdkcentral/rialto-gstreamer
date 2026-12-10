@@ -380,9 +380,7 @@ bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, FrameCoun
     uint64_t corruptedFrames{0};
     bool status{false};
     m_backendQueue->callInEventLoop(
-        [&]() {
-            status = m_clientBackend->getFrameCounters(sourceId, renderedFrames, droppedFrames, corruptedFrames);
-        });
+        [&]() { status = m_clientBackend->getFrameCounters(sourceId, renderedFrames, droppedFrames, corruptedFrames); });
     if (!status)
     {
         GST_WARNING("Frame counter query failed for sourceId=%d", sourceId);
