@@ -341,8 +341,7 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldGetFrameCountersProperty)
     counters.renderedFrames = 100u;
     counters.droppedFrames = 7u;
     counters.corruptedFrames = 3u;
-    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _))
-        .WillOnce(DoAll(SetArgReferee<1>(counters), Return(true)));
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _)).WillOnce(DoAll(SetArgReferee<1>(counters), Return(true)));
 
     GstStructure *frameCounters{nullptr};
     g_object_get(audioSink, "frame-counters", &frameCounters, nullptr);
