@@ -404,6 +404,7 @@ private:
     std::mutex m_metricSubscriptionSetMutex;
     guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
+    bool m_subtitleAttachmentFailed = false;
     bool m_isStopping = false;
     int32_t m_audioStreams;
     int32_t m_videoStreams;
