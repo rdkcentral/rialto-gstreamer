@@ -31,6 +31,7 @@ public:
 
     GstStateChangeReturn changeState(GstStateChange transition) override;
     gboolean handleEvent(GstPad *pad, GstObject *parent, GstEvent *event) override;
+    GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     void getProperty(const Property &type, GValue *value) override;
     void setProperty(const Property &type, const GValue *value) override;
     void handleQos(uint64_t processed, uint64_t dropped) const override;
@@ -39,6 +40,7 @@ private:
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
 
 private:
+    std::atomic<bool> m_sourceAttachFailed{false};
     mutable std::mutex m_mutex;
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
