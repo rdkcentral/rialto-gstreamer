@@ -378,12 +378,10 @@ bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, FrameCoun
     uint64_t renderedFrames{0};
     uint64_t droppedFrames{0};
     uint64_t corruptedFrames{0};
-    uint64_t timestamp{0};
     bool status{false};
     m_backendQueue->callInEventLoop(
         [&]() {
-            status =
-                m_clientBackend->getFrameCounters(sourceId, renderedFrames, droppedFrames, corruptedFrames, timestamp);
+            status = m_clientBackend->getFrameCounters(sourceId, renderedFrames, droppedFrames, corruptedFrames);
         });
     if (!status)
     {
@@ -394,7 +392,6 @@ bool GStreamerMSEMediaPlayerClient::getFrameCounters(int32_t sourceId, FrameCoun
     out.renderedFrames = renderedFrames;
     out.droppedFrames = droppedFrames;
     out.corruptedFrames = corruptedFrames;
-    out.timestamp = timestamp;
 
     std::lock_guard<std::mutex> lock{m_frameCountersMutex};
     m_lastCounters[sourceId] =

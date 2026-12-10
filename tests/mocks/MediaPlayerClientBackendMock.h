@@ -57,8 +57,7 @@ public:
     MOCK_METHOD(bool, getQueuedFrames, (int32_t sourceId, uint32_t &queuedFrames), (override));
     MOCK_METHOD(bool, getStats, (int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames), (override));
     MOCK_METHOD(bool, getFrameCounters,
-                (int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames, uint64_t &corruptedFrames,
-                 uint64_t &timestamp),
+                (int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames, uint64_t &corruptedFrames),
                 (override));
     MOCK_METHOD(bool, renderFrame, (), (override));
     MOCK_METHOD(bool, setVolume, (double targetVolume, uint32_t volumeDuration, firebolt::rialto::EaseType type),
