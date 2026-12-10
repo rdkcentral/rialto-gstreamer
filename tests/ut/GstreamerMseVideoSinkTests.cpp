@@ -518,6 +518,18 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldGetFrameCountersProperty)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldFailToGetFrameCountersPropertyWithoutClient)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+
+    GstStructure *frameCounters{nullptr};
+    g_object_get(videoSink, "frame-counters", &frameCounters, nullptr);
+    EXPECT_EQ(frameCounters, nullptr);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldFailToGetFrameCountersPropertyWhenClientReturnsNoData)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();
