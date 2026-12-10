@@ -335,8 +335,6 @@ public:
     bool createBackend();
     StateChangeResult play(int32_t sourceId);
     StateChangeResult pause(int32_t sourceId);
-    void synchronizeSourceToPaused(int32_t sourceId);
-    void synchronizeSourceToPlaying(int32_t sourceId);
     void stop();
     void setPlaybackRate(double rate);
     void flush(int32_t sourceId, bool resetTime);
@@ -348,7 +346,6 @@ public:
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
     void removeSource(int32_t sourceId);
-    void removeSource(int32_t sourceId, RialtoMSEBaseSink *rialtoSink);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
     void sendAllSourcesAttachedIfPossible();
@@ -411,7 +408,7 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
-    std::unordered_set<const RialtoMSEBaseSink *> m_failedSubtitleSinks;
+    int32_t m_failedSubtitleAttachments{0};
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

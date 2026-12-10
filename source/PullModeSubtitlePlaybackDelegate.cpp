@@ -50,6 +50,7 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     default:
         break;
     }
+
     return PullModePlaybackDelegate::changeState(transition);
 }
 
@@ -57,22 +58,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
-    case GST_EVENT_FLUSH_STOP:
-        if (m_sourceAttachFailed)
-        {
-            const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
-            handleFlushCompleted();
-            return result;
-        }
-        break;
-    case GST_EVENT_EOS:
-        if (m_sourceAttachFailed)
-        {
-            const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
-            handleEos();
-            return result;
-        }
-        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
@@ -129,7 +114,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             }
             else
             {
-                m_sourceAttachFailed = false;
                 m_sourceAttached = true;
                 if (m_isMuteQueued)
                 {
@@ -154,30 +138,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     }
                 }
 
-                // Synchronize a successful retry with the sink state committed while attachment was failing.
-                if (GST_STATE(m_sink) == GST_STATE_PLAYING && GST_STATE_NEXT(m_sink) == GST_STATE_VOID_PENDING)
+                // check if READY -> PAUSED was requested before source was attached
+                if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
                 {
-                    client->synchronizeSourceToPlaying(m_sourceId);
-                }
-                else if (GST_STATE_NEXT(m_sink) == GST_STATE_PLAYING)
-                {
-                    const StateChangeResult result{client->play(m_sourceId)};
-                    if (result == StateChangeResult::NOT_ATTACHED)
-                    {
-                        GST_ERROR_OBJECT(m_sink, "Failed to play recovered SUBTITLE source");
-                    }
-                }
-                else if (GST_STATE(m_sink) == GST_STATE_PAUSED && GST_STATE_NEXT(m_sink) == GST_STATE_VOID_PENDING)
-                {
-                    client->synchronizeSourceToPaused(m_sourceId);
-                }
-                else
-                {
-                    const StateChangeResult result{client->pause(m_sourceId)};
-                    if (result == StateChangeResult::NOT_ATTACHED)
-                    {
-                        GST_ERROR_OBJECT(m_sink, "Failed to pause recovered SUBTITLE source");
-                    }
+                    client->pause(m_sourceId);
                 }
             }
         }
@@ -223,17 +187,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         break;
     }
     return PullModePlaybackDelegate::handleEvent(pad, parent, event);
-}
-
-GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
-{
-    if (m_sourceAttachFailed)
-    {
-        gst_buffer_unref(buffer);
-        return GST_FLOW_OK;
-    }
-
-    return PullModePlaybackDelegate::handleBuffer(buffer);
 }
 
 void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue *value)
