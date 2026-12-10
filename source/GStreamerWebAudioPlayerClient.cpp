@@ -19,6 +19,8 @@
 #include "GStreamerWebAudioPlayerClient.h"
 #include "GstreamerCatLog.h"
 
+#include <pthread.h>
+#include <sched.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -41,6 +43,18 @@
 namespace
 {
 constexpr std::size_t kMaxQueueSize{40};
+
+/**
+ * @brief Name and real-time priority (SCHED_RR) of the web audio event loop thread, which sends every chunk to the
+ *        server and waits for the replies.
+ *
+ * The application's UI audio streaming thread waits on this thread for each chunk (Netflix runs it at SCHED_RR 23;
+ * natively it pushes straight into the audio sink). Below it, real-time media streaming threads preempt the event loop
+ * for tens of milliseconds at media start and the audio runs dry. The thread uses very little CPU.
+ * SCHED_RESET_ON_FORK is set, so threads created from it do not inherit the policy.
+ */
+constexpr char kEventLoopThreadName[]{"rlt-gst-wa"};
+constexpr int kEventLoopRealtimePriority{23};
 
 // Diagnostics: client side timing of the web audio data path
 constexpr double kWriteGapLogThresholdMs{30.0};
@@ -78,6 +92,27 @@ void logDiagnostics(const char *function, int line, const char *format, ...)
            line, message);
 #endif
     GST_INFO("%s", message);
+}
+
+/**
+ * @brief Names the calling thread (the web audio event loop) and gives it the SCHED_RR real-time priority.
+ */
+void configureEventLoopThread()
+{
+    pthread_setname_np(pthread_self(), kEventLoopThreadName);
+    struct sched_param param{};
+    param.sched_priority = kEventLoopRealtimePriority;
+    if (sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &param) != 0)
+    {
+        const int kError{errno};
+        logDiagnostics(__func__, __LINE__,
+                       "WebAudio client: event loop thread named '%s', failed to set real-time priority SCHED_RR %d: "
+                       "%s",
+                       kEventLoopThreadName, kEventLoopRealtimePriority, strerror(kError));
+        return;
+    }
+    logDiagnostics(__func__, __LINE__, "WebAudio client: event loop thread named '%s', real-time priority SCHED_RR %d",
+                   kEventLoopThreadName, kEventLoopRealtimePriority);
 }
 bool parseGstStructureFormat(const std::string &format, uint32_t &sampleSize, bool &isBigEndian, bool &isSigned,
                              bool &isFloat)
@@ -188,6 +223,13 @@ bool GStreamerWebAudioPlayerClient::open(GstCaps *caps)
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            if (!m_isEventLoopThreadConfigured)
+            {
+                // Runs on the event loop thread, before any audio is sent
+                configureEventLoopThread();
+                m_isEventLoopThreadConfigured = true;
+            }
+
             // "configWorkaround" is used because there doesn't seem to be an easy way to use
             // make_shared in conjunction with an initalizer list, and adding a constructor to
             // WebAudioConfig stops initalizer lists (used elsewhere in the code) from working...

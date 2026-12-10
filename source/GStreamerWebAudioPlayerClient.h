@@ -283,6 +283,11 @@ private:
     };
 
     /**
+     * @brief Whether the event loop thread has been named and given its real-time priority (event loop thread only).
+     */
+    bool m_isEventLoopThreadConfigured{false};
+
+    /**
      * @brief Diagnostics: see WriteDiagnostics (event loop thread only).
      */
     WriteDiagnostics m_writeDiagnostics;
