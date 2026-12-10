@@ -94,10 +94,37 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 m_sourceAttachFailed = true;
-                if (m_isStateCommitNeeded.exchange(false))
+                if (m_isStateCommitNeeded.load())
                 {
-                    gst_element_continue_state(m_sink, GST_STATE_CHANGE_SUCCESS);
-                    postAsyncDone();
+                    auto *delegateRef = new std::shared_ptr<PullModeSubtitlePlaybackDelegate>{
+                        std::static_pointer_cast<PullModeSubtitlePlaybackDelegate>(
+                            PullModePlaybackDelegate::shared_from_this())};
+                    gst_element_call_async(
+                        m_sink,
+                        [](GstElement *element, gpointer userData)
+                        {
+                            auto &delegate = *static_cast<std::shared_ptr<PullModeSubtitlePlaybackDelegate> *>(userData);
+                            bool stateTransitionCompleted{false};
+                            GST_STATE_LOCK(element);
+                            if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED &&
+                                GST_STATE_PENDING(element) != GST_STATE_VOID_PENDING &&
+                                delegate->m_isStateCommitNeeded.exchange(false))
+                            {
+                                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                                stateTransitionCompleted = true;
+                            }
+                            else
+                            {
+                                delegate->m_isStateCommitNeeded = false;
+                            }
+                            GST_STATE_UNLOCK(element);
+                            if (stateTransitionCompleted)
+                            {
+                                delegate->postAsyncDone();
+                            }
+                        },
+                        delegateRef, [](gpointer userData)
+                        { delete static_cast<std::shared_ptr<PullModeSubtitlePlaybackDelegate> *>(userData); });
                 }
             }
             else
