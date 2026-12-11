@@ -458,9 +458,9 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersFromBackend)
     expectCallInEventLoop();
     constexpr int32_t kSourceId{7};
     const firebolt::rialto::VideoFrameCounters expected{sizeof(firebolt::rialto::VideoFrameCounters), 101u, 7u, 3u};
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(kSourceId, _, _, _, _))
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(kSourceId, _, _, _))
         .WillOnce(DoAll(SetArgReferee<1>(expected.renderedFrames), SetArgReferee<2>(expected.droppedFrames),
-                        SetArgReferee<3>(expected.corruptedFrames), SetArgReferee<4>(12345u), Return(true)));
+                        SetArgReferee<3>(expected.corruptedFrames), Return(true)));
 
     firebolt::rialto::VideoFrameCounters actual{};
     EXPECT_TRUE(m_sut->getFrameCounters(kSourceId, actual));
@@ -476,7 +476,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPreserveFrameCountersWhenBacken
     constexpr int32_t kSourceId{7};
     const firebolt::rialto::VideoFrameCounters expected{sizeof(firebolt::rialto::VideoFrameCounters), 101u, 7u, 3u};
     firebolt::rialto::VideoFrameCounters actual{expected};
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(kSourceId, _, _, _, _))
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(kSourceId, _, _, _))
         .WillOnce(DoAll(SetArgReferee<1>(999u), Return(false)));
 
     EXPECT_FALSE(m_sut->getFrameCounters(kSourceId, actual));
@@ -484,37 +484,6 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPreserveFrameCountersWhenBacken
     EXPECT_EQ(actual.droppedFrames, expected.droppedFrames);
     EXPECT_EQ(actual.corruptedFrames, expected.corruptedFrames);
     EXPECT_EQ(actual.size, expected.size);
-}
-
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWithTimestamp)
-{
-    expectCallInEventLoop();
-    constexpr int32_t kSourceId{7};
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(kSourceId, _, _, _, _))
-        .WillOnce(DoAll(SetArgReferee<1>(101u), SetArgReferee<2>(7u), SetArgReferee<3>(3u), SetArgReferee<4>(12345u),
-                        Return(true)));
-
-    FrameCounters actual{};
-    EXPECT_TRUE(m_sut->getFrameCounters(kSourceId, actual));
-    EXPECT_EQ(actual.renderedFrames, 101u);
-    EXPECT_EQ(actual.droppedFrames, 7u);
-    EXPECT_EQ(actual.corruptedFrames, 3u);
-    EXPECT_EQ(actual.timestamp, 12345u);
-}
-
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPreserveTimestampedCountersWhenBackendQueryFails)
-{
-    expectCallInEventLoop();
-    constexpr int32_t kSourceId{7};
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(kSourceId, _, _, _, _))
-        .WillOnce(DoAll(SetArgReferee<1>(999u), SetArgReferee<4>(999u), Return(false)));
-
-    FrameCounters actual{101u, 7u, 3u, 12345u};
-    EXPECT_FALSE(m_sut->getFrameCounters(kSourceId, actual));
-    EXPECT_EQ(actual.renderedFrames, 101u);
-    EXPECT_EQ(actual.droppedFrames, 7u);
-    EXPECT_EQ(actual.corruptedFrames, 3u);
-    EXPECT_EQ(actual.timestamp, 12345u);
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRejectFrameCounterQueryWithoutBackend)
@@ -720,10 +689,10 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
                 call();
                 return true;
             }));
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(sourceId, _, _, _, _))
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getFrameCounters(sourceId, _, _, _))
         .Times(2 * kIterations)
         .WillRepeatedly(DoAll(SetArgReferee<1>(expected.renderedFrames), SetArgReferee<2>(expected.droppedFrames),
-                              SetArgReferee<3>(expected.corruptedFrames), SetArgReferee<4>(12345u), Return(true)));
+                              SetArgReferee<3>(expected.corruptedFrames), Return(true)));
 
     std::promise<void> start;
     const auto ready = start.get_future().share();

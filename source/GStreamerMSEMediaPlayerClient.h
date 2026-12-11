@@ -66,7 +66,6 @@ struct FrameCounters
     uint64_t renderedFrames{0};
     uint64_t droppedFrames{0};
     uint64_t corruptedFrames{0};
-    uint64_t timestamp{0};
 };
 
 class BufferPuller
