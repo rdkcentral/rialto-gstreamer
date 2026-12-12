@@ -24,6 +24,7 @@
 #include "PullModeVideoPlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGstTest.h"
+#include "VideoFrameCaptureMock.h"
 
 #include <glib/gstdio.h>
 #include <gmock/gmock.h>
@@ -3511,4 +3512,202 @@ TEST_F(ParkedPullTests, NeedDataAfterStreamingStoppedIsNotParked)
     EXPECT_TRUE(m_delegate->getFrontSample());
     m_sut.reset();
     m_id = -1;
+}
+
+namespace
+{
+std::shared_ptr<firebolt::rialto::IVideoFrameCapture> createCapture()
+{
+    return std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>();
+}
+} // namespace
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAttachVideoFrameCaptureBeforeCommit)
+{
+    const auto kCapture{createCapture()};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    {
+        testing::InSequence sequence;
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture)).WillOnce(Return(true));
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    }
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostErrorAndNotCommitWhenAttachingCaptureFails)
+{
+    const auto kCapture{createCapture()};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture)).WillOnce(Return(false));
+    EXPECT_CALL(*m_delegateMock, handleError(testing::HasSubstr("video frame capture"), _));
+    // allSourcesAttached() must not be sent: the StrictMock backend would flag it
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+    EXPECT_NE(m_sut->getClientState(), ClientState::READY);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPostErrorWhenCommitFailsWithCapture)
+{
+    const auto kCapture{createCapture()};
+    int32_t sourceId{-1};
+    ON_CALL(*m_delegateMock, setSourceId(_)).WillByDefault(testing::SaveArg<0>(&sourceId));
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture)).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, postAsyncStart());
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).Times(0);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached())
+        .WillOnce(testing::Invoke(
+            [&]()
+            {
+                m_sut->pause(sourceId);
+                return false;
+            }));
+    EXPECT_CALL(*m_delegateMock, handleError(testing::HasSubstr("video frame capture"), _));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::IDLE);
+    m_sut->sendAllSourcesAttachedIfPossible();
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotChangeCaptureFromErrorHandlerAfterFailedCommit)
+{
+    const auto kCapture{createCapture()};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(false));
+    // a bus sync handler reacting to the error must not be able to replace or clear the committed capture
+    EXPECT_CALL(*m_delegateMock, handleError(testing::HasSubstr("video frame capture"), _))
+        .WillOnce(testing::Invoke(
+            [&](const std::string &, gint)
+            {
+                EXPECT_FALSE(m_sut->setVideoFrameCapture(nullptr));
+                EXPECT_FALSE(m_sut->setVideoFrameCapture(createCapture()));
+            }));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotChangeCaptureFromCallbackWhileAttaching)
+{
+    const auto kCapture{createCapture()};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(kCapture));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(kCapture))
+        .WillOnce(testing::Invoke(
+            [&](const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &)
+            {
+                EXPECT_FALSE(m_sut->setVideoFrameCapture(nullptr));
+                m_sut->sendAllSourcesAttachedIfPossible();
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRetainErrorTargetsWhenCallbackRemovesSources)
+{
+    expectCallInEventLoop();
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(createCapture()));
+    RialtoMSEBaseSink *firstSink = createVideoSink();
+    RialtoMSEBaseSink *secondSink = createVideoSink();
+    bufferPullerWillBeCreated(false);
+    const int32_t kFirstId{attachSource(firstSink, firebolt::rialto::MediaSourceType::VIDEO)};
+    bufferPullerWillBeCreated(false);
+    const int32_t kSecondId{attachSource(secondSink, firebolt::rialto::MediaSourceType::VIDEO)};
+    m_sut->handleStreamCollection(0, 2, 0);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachVideoFrameCapture(_)).WillOnce(Return(false));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(kFirstId)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(kSecondId)).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, handleError(testing::HasSubstr("video frame capture"), _))
+        .WillOnce(testing::Invoke(
+            [&](const std::string &, gint)
+            {
+                m_sut->removeSource(kFirstId);
+                m_sut->removeSource(kSecondId);
+                EXPECT_GT(GST_OBJECT_REFCOUNT_VALUE(firstSink), 1);
+                EXPECT_GT(GST_OBJECT_REFCOUNT_VALUE(secondSink), 1);
+            }))
+        .WillOnce(testing::Invoke(
+            [&](const std::string &, gint)
+            {
+                EXPECT_GT(GST_OBJECT_REFCOUNT_VALUE(firstSink), 1);
+                EXPECT_GT(GST_OBJECT_REFCOUNT_VALUE(secondSink), 1);
+            }));
+    m_sut->sendAllSourcesAttachedIfPossible();
+
+    gst_element_set_state(GST_ELEMENT_CAST(firstSink), GST_STATE_NULL);
+    gst_element_set_state(GST_ELEMENT_CAST(secondSink), GST_STATE_NULL);
+    gst_object_unref(firstSink);
+    gst_object_unref(secondSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotAttachCaptureThatWasClearedBeforeCommit)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(createCapture()));
+    EXPECT_TRUE(m_sut->setVideoFrameCapture(nullptr));
+
+    // no attach: the StrictMock backend would flag it; commit fails without an error, as before
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(false));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRefuseVideoFrameCaptureAfterCommit)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    EXPECT_FALSE(m_sut->setVideoFrameCapture(createCapture())); // and no attach is called
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
 }

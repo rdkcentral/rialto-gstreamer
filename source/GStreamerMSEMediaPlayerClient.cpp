@@ -873,13 +873,38 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
         return;
     }
 
-    if (!m_wasAllSourcesAttachedSent && areAllStreamsAttached())
+    if (!m_wasAllSourcesAttachedSent && !m_videoFrameCaptureFailed && !m_videoFrameCaptureFrozen &&
+        areAllStreamsAttached())
     {
+        // From here the capture can no longer change (see setVideoFrameCapture), so reentrant backend callbacks
+        // can't alter what is attached and committed. A stable snapshot is used for both steps.
+        m_videoFrameCaptureFrozen = true;
+        const auto kCapture = m_videoFrameCapture;
+
+        // a capture is attached first, on this loop, so it is always in place before commit
+        if (kCapture && !m_clientBackend->attachVideoFrameCapture(kCapture))
+        {
+            GST_ERROR("Rialto refused the video frame capture; not committing the pipeline");
+            m_videoFrameCaptureFailed = true;
+            m_videoFrameCaptureFrozen = false;
+            postVideoFrameCaptureError("Rialto refused the video frame capture");
+            return;
+        }
+
         // RialtoServer doesn't support dynamic source attachment.
         // It means that when we notify that all sources were attached, we cannot add any more sources in the current session
         GST_INFO("All sources attached");
-        m_clientBackend->allSourcesAttached();
+        // marked before the call, so an error handler reacting to a failed commit can't change the capture
         m_wasAllSourcesAttachedSent = true;
+        const bool kCommitted = m_clientBackend->allSourcesAttached();
+        if (!kCommitted && kCapture)
+        {
+            // with a capture, commit also sets up the capture path; failing it means no video at all
+            GST_ERROR("allSourcesAttached failed with a video frame capture attached");
+            m_videoFrameCaptureFailed = true;
+            postVideoFrameCaptureError("Rialto could not start video frame capture");
+            return;
+        }
         m_clientState = ClientState::READY;
 
         // In playbin3 streams, confirmation about number of available sources comes after attaching the source,
@@ -890,6 +915,26 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
             m_clientBackend->pause();
             m_clientState = ClientState::AWAITING_PAUSED;
         }
+    }
+}
+
+void GStreamerMSEMediaPlayerClient::postVideoFrameCaptureError(const std::string &message)
+{
+    using SinkRef = std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)>;
+    std::vector<std::pair<SinkRef, std::shared_ptr<IPullModePlaybackDelegate>>> targets;
+    for (const auto &source : m_attachedSources)
+    {
+        if (source.second.getType() == firebolt::rialto::MediaSourceType::VIDEO && source.second.m_delegate)
+        {
+            targets.emplace_back(SinkRef{static_cast<RialtoMSEBaseSink *>(gst_object_ref(source.second.m_rialtoSink)),
+                                         &gst_object_unref},
+                                 source.second.m_delegate);
+        }
+    }
+    // Error handlers can synchronously detach sources and release their sinks.
+    for (const auto &target : targets)
+    {
+        target.second->handleError(message);
     }
 }
 
@@ -1050,6 +1095,30 @@ void GStreamerMSEMediaPlayerClient::setVideoRectangle(const std::string &rectang
             m_clientBackend->setVideoWindow(rect.x, rect.y, rect.width, rect.height);
             m_videoRectangle = rect;
         });
+}
+
+void GStreamerMSEMediaPlayerClient::updateVideoProperties(const std::function<void()> &update)
+{
+    if (!m_backendQueue->callInEventLoop(update))
+    {
+        GST_ERROR("Cannot update video properties: backend queue is stopped");
+    }
+}
+
+bool GStreamerMSEMediaPlayerClient::setVideoFrameCapture(const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture)
+{
+    bool accepted{false};
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            // the same flag as commit, on the same loop: a capture is either attached at commit or refused
+            if (!m_wasAllSourcesAttachedSent && !m_videoFrameCaptureFrozen)
+            {
+                m_videoFrameCapture = capture;
+                accepted = true;
+            }
+        });
+    return accepted;
 }
 
 std::string GStreamerMSEMediaPlayerClient::getVideoRectangle()

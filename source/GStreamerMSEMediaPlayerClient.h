@@ -41,6 +41,7 @@
 #include "IMediaPipeline.h"
 #include "IMessageQueue.h"
 #include "IPullModePlaybackDelegate.h"
+#include "IVideoFrameCapture.h"
 #include "MediaCommon.h"
 #include "MediaPlayerClientBackendInterface.h"
 #include "PullModeRequestPark.h"
@@ -348,9 +349,19 @@ public:
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
     void sendAllSourcesAttachedIfPossible();
+    void postVideoFrameCaptureError(const std::string &message);
     void setStopping(bool stopping);
 
     void setVideoRectangle(const std::string &rectangleString);
+
+    /**
+     * @brief Sets the video frame capture to attach at commit, or clears it with null.
+     *
+     * @retval false, changing nothing, once allSourcesAttached() was sent.
+     */
+    bool setVideoFrameCapture(const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture);
+    // Serialize delegate bookkeeping with backend updates, including reentrant backend callbacks.
+    void updateVideoProperties(const std::function<void()> &update);
     std::string getVideoRectangle();
 
     bool handleQos(int sourceId, firebolt::rialto::QosInfo qosInfo);
@@ -403,6 +414,9 @@ private:
     std::mutex m_metricSubscriptionSetMutex;
     guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> m_videoFrameCapture; // event loop only
+    bool m_videoFrameCaptureFailed = false;                                    // event loop only
+    bool m_videoFrameCaptureFrozen = false; // event loop only; set while the capture is attached and committed
     bool m_isStopping = false;
     int32_t m_audioStreams;
     int32_t m_videoStreams;

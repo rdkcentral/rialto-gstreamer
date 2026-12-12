@@ -63,6 +63,8 @@ void rialto_mse_base_sink_handle_get_property(RialtoMSEBaseSink *sink, const IPl
                                               GValue *value);
 void rialto_mse_base_sink_handle_set_property(RialtoMSEBaseSink *sink, const IPlaybackDelegate::Property &property,
                                               const GValue *value);
+void rialto_mse_base_sink_store_property(RialtoMSEBaseSink *sink, const IPlaybackDelegate::Property &property,
+                                         const GValue *value);
 
 GstFlowReturn rialto_mse_base_sink_chain(GstPad *pad, GstObject *parent, GstBuffer *buf);
 gboolean rialto_mse_base_sink_event(GstPad *pad, GstObject *parent, GstEvent *event);
