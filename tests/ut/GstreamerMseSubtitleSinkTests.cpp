@@ -415,3 +415,24 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailure)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    GstCaps *replacementCaps{gst_caps_new_empty_simple("application/x-subtitle-vtt")};
+    setCaps(sink, caps);
+    setCaps(sink, replacementCaps);
+
+    setNullState(pipeline, -1);
+
+    gst_caps_unref(replacementCaps);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
