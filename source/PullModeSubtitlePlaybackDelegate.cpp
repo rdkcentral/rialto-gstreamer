@@ -94,18 +94,30 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 const int32_t attachedSourceId{subtitleSource->getId()};
                 bool attachmentCompleted{false};
+                bool muteQueued{false};
+                bool textTrackIdentifierQueued{false};
+                std::optional<int64_t> queuedOffset;
                 while (true)
                 {
-                    bool muteQueued{false};
                     bool muteValue{false};
-                    bool textTrackIdentifierQueued{false};
                     std::string textTrackIdentifier;
-                    std::optional<int64_t> queuedOffset;
                     {
                         std::unique_lock lock{m_mutex};
                         if (!m_acceptingAttachments.load() || attachmentGeneration != m_attachmentGeneration.load())
                         {
                             GST_DEBUG_OBJECT(m_sink, "Subtitle attachment invalidated by state transition");
+                            if (muteQueued)
+                            {
+                                m_isMuteQueued.store(true);
+                            }
+                            if (textTrackIdentifierQueued)
+                            {
+                                m_isTextTrackIdentifierQueued = true;
+                            }
+                            if (queuedOffset && !m_queuedOffset)
+                            {
+                                m_queuedOffset = queuedOffset;
+                            }
                             break;
                         }
                         muteQueued = m_isMuteQueued.exchange(false);
