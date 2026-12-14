@@ -344,6 +344,63 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldReattachAfterTeardownDuringQueuedPro
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemoveSourceWhenTeardownRacesWithAttachment)
+{
+    constexpr int32_t kFirstSourceId{1};
+    constexpr int32_t kSecondSourceId{2};
+    const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/ttml", ""}};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    g_object_set(sink, "mute", kMute, nullptr);
+    allSourcesWillBeAttached();
+
+    testing::Sequence attachmentSequence;
+    EXPECT_CALL(m_mediaPipelineMock,
+                attachSource(Truly(
+                    [&](const std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source)
+                    {
+                        const auto *subtitleSource =
+                            dynamic_cast<const firebolt::rialto::IMediaPipeline::MediaSourceSubtitle *>(source.get());
+                        return subtitleSource && subtitleSource->getMimeType() == kExpectedSource.getMimeType() &&
+                               subtitleSource->getTextTrackIdentifier() == kExpectedSource.getTextTrackIdentifier();
+                    })))
+        .InSequence(attachmentSequence)
+        .WillOnce(Invoke(
+            [&](auto &source)
+            {
+                source->setId(kFirstSourceId);
+                EXPECT_EQ(GST_STATE_CHANGE_SUCCESS,
+                          sink->priv->m_delegate->changeState(GST_STATE_CHANGE_PAUSED_TO_READY));
+                EXPECT_EQ(GST_STATE_CHANGE_ASYNC, sink->priv->m_delegate->changeState(GST_STATE_CHANGE_READY_TO_PAUSED));
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_))
+        .InSequence(attachmentSequence)
+        .WillOnce(Invoke(
+            [&](auto &source)
+            {
+                source->setId(kSecondSourceId);
+                return true;
+            }));
+
+    testing::Sequence removalSequence;
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).InSequence(removalSequence).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(kFirstSourceId)).InSequence(removalSequence).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSecondSourceId, kMute)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, pause()).WillRepeatedly(Return(true));
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+    setCaps(sink, caps);
+
+    setNullState(pipeline, kSecondSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMuteProperty)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();

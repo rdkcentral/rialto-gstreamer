@@ -92,6 +92,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             }
             else
             {
+                const int32_t attachedSourceId{subtitleSource->getId()};
                 bool attachmentCompleted{false};
                 while (true)
                 {
@@ -144,6 +145,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 
                 if (!attachmentCompleted)
                 {
+                    client->removeSource(attachedSourceId);
                     break;
                 }
 
