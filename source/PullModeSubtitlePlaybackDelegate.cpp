@@ -371,15 +371,18 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
         }
 
         const std::string textTrackIdentifierCopy{textTrackIdentifier};
-        std::unique_lock sinkLock{m_sinkMutex};
+        std::unique_lock textTrackLock{m_textTrackIdentifierMutex};
         {
-            std::unique_lock lock{m_mutex};
-            m_textTrackIdentifier = textTrackIdentifierCopy;
-            if (!client || !m_sourceAttached)
+            std::unique_lock sinkLock{m_sinkMutex};
             {
-                GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
-                m_isTextTrackIdentifierQueued = true;
-                break;
+                std::unique_lock lock{m_mutex};
+                m_textTrackIdentifier = textTrackIdentifierCopy;
+                if (!client || !m_sourceAttached)
+                {
+                    GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
+                    m_isTextTrackIdentifierQueued = true;
+                    break;
+                }
             }
         }
 

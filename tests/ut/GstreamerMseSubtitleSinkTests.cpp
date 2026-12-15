@@ -17,6 +17,7 @@
  */
 
 #include "Matchers.h"
+#include "PullModeSubtitlePlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
@@ -490,6 +491,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
                 sink->priv->m_delegate->getProperty(IPlaybackDelegate::Property::TextTrackIdentifier, &nestedValue);
                 EXPECT_EQ(kTextTrackIdentifier, std::string{g_value_get_string(&nestedValue)});
                 g_value_unset(&nestedValue);
+                const auto delegate = std::dynamic_pointer_cast<PullModeSubtitlePlaybackDelegate>(sink->priv->m_delegate);
+                EXPECT_NE(nullptr, delegate);
+                if (delegate)
+                {
+                    delegate->handleFlushCompleted();
+                }
                 return true;
             }));
     g_object_set(sink, "text-track-identifier", kTextTrackIdentifier.c_str(), nullptr);
