@@ -94,6 +94,9 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 const int32_t attachedSourceId{subtitleSource->getId()};
                 bool attachmentCompleted{false};
+                std::optional<bool> appliedMute;
+                std::optional<std::string> appliedTextTrackIdentifier;
+                std::optional<int64_t> appliedOffset;
                 while (true)
                 {
                     std::optional<bool> queuedMute;
@@ -108,16 +111,38 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                         }
                         if (m_isMuteQueued.load())
                         {
-                            queuedMute = m_isMuted.load();
+                            const bool muteValue{m_isMuted.load()};
+                            if (!appliedMute || *appliedMute != muteValue)
+                            {
+                                queuedMute = muteValue;
+                            }
                         }
                         if (m_isTextTrackIdentifierQueued)
                         {
-                            queuedTextTrackIdentifier = m_textTrackIdentifier;
+                            if (!appliedTextTrackIdentifier || *appliedTextTrackIdentifier != m_textTrackIdentifier)
+                            {
+                                queuedTextTrackIdentifier = m_textTrackIdentifier;
+                            }
                         }
-                        queuedOffset = m_queuedOffset;
-
-                        if (!queuedMute && !queuedTextTrackIdentifier && !queuedOffset)
+                        if (m_queuedOffset && (!appliedOffset || *appliedOffset != *m_queuedOffset))
                         {
+                            queuedOffset = m_queuedOffset;
+                        }
+
+                        const bool muteApplied{!m_isMuteQueued.load() ||
+                                               (appliedMute && *appliedMute == m_isMuted.load())};
+                        const bool textTrackIdentifierApplied{
+                            !m_isTextTrackIdentifierQueued ||
+                            (appliedTextTrackIdentifier && *appliedTextTrackIdentifier == m_textTrackIdentifier)};
+                        const bool offsetApplied{!m_queuedOffset || (appliedOffset && *appliedOffset == *m_queuedOffset)};
+                        if (muteApplied && textTrackIdentifierApplied && offsetApplied)
+                        {
+                            if (m_isMuteQueued.load())
+                            {
+                                m_isMuteQueued.store(false);
+                            }
+                            m_isTextTrackIdentifierQueued = false;
+                            m_queuedOffset.reset();
                             m_sourceAttached = true;
                             attachmentCompleted = true;
                             break;
@@ -127,16 +152,19 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     if (queuedMute)
                     {
                         client->setMute(*queuedMute, m_sourceId);
+                        appliedMute = queuedMute;
                     }
                     if (queuedTextTrackIdentifier)
                     {
                         client->setTextTrackIdentifier(*queuedTextTrackIdentifier);
+                        appliedTextTrackIdentifier = queuedTextTrackIdentifier;
                     }
                     if (queuedOffset)
                     {
                         GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
                                          GST_TIME_ARGS(queuedOffset.value()));
                         client->setSubtitleOffset(m_sourceId, queuedOffset.value());
+                        appliedOffset = queuedOffset;
                     }
 
                     {
@@ -145,18 +173,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                         {
                             GST_DEBUG_OBJECT(m_sink, "Subtitle attachment invalidated by state transition");
                             break;
-                        }
-                        if (queuedMute && m_isMuted.load() == *queuedMute)
-                        {
-                            m_isMuteQueued.store(false);
-                        }
-                        if (queuedTextTrackIdentifier && m_textTrackIdentifier == *queuedTextTrackIdentifier)
-                        {
-                            m_isTextTrackIdentifierQueued = false;
-                        }
-                        if (queuedOffset && m_queuedOffset == queuedOffset)
-                        {
-                            m_queuedOffset.reset();
                         }
                     }
                 }

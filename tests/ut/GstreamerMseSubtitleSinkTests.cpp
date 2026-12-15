@@ -330,11 +330,20 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldReattachAfterTeardownDuringQueuedPro
         .WillOnce(Invoke(
             [&](int32_t, bool)
             {
-                g_object_set(sink, "mute", FALSE, nullptr);
                 GstStructure *latestOffsetStructure{
                     gst_structure_new("set-pts-offset", "pts-offset", G_TYPE_UINT64, kLatestOffset, nullptr)};
                 EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM_OOB,
                                                                                            latestOffsetStructure)));
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kFirstSourceId, kQueuedOffset))
+        .InSequence(propertySequence)
+        .WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kFirstSourceId, kLatestOffset))
+        .InSequence(propertySequence)
+        .WillOnce(Invoke(
+            [&](int32_t, int64_t)
+            {
                 EXPECT_EQ(GST_STATE_CHANGE_SUCCESS,
                           sink->priv->m_delegate->changeState(GST_STATE_CHANGE_PAUSED_TO_READY));
                 EXPECT_EQ(GST_STATE_CHANGE_ASYNC, sink->priv->m_delegate->changeState(GST_STATE_CHANGE_READY_TO_PAUSED));
@@ -350,7 +359,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldReattachAfterTeardownDuringQueuedPro
 
     EXPECT_CALL(m_mediaPipelineMock, pause()).WillRepeatedly(Return(true));
     const int32_t kSecondSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
-    EXPECT_CALL(m_mediaPipelineMock, setMute(kSecondSourceId, false)).InSequence(propertySequence).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSecondSourceId, kMute)).InSequence(propertySequence).WillOnce(Return(true));
     EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSecondSourceId, kLatestOffset))
         .InSequence(propertySequence)
         .WillOnce(Return(true));
