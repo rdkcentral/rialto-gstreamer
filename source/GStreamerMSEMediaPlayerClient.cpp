@@ -1276,6 +1276,18 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
         });
 }
 
+void GStreamerMSEMediaPlayerClient::handleSelectedStreamCounts(int32_t audioStreams, int32_t videoStreams,
+                                                               int32_t subtitleStreams)
+{
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            m_selectedAudioStreams = audioStreams;
+            m_selectedVideoStreams = videoStreams;
+            m_selectedSubtitleStreams = subtitleStreams;
+        });
+}
+
 void GStreamerMSEMediaPlayerClient::setBufferingLimit(uint32_t limitBufferingMs)
 {
     if (!m_clientBackend)
@@ -1363,8 +1375,9 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
-    return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources == m_subtitleStreams;
+    return attachedVideoSources == m_selectedVideoStreams.value_or(m_videoStreams) &&
+           attachedAudioSources == m_selectedAudioStreams.value_or(m_audioStreams) &&
+           attachedSubtitleSources == m_selectedSubtitleStreams.value_or(m_subtitleStreams);
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)

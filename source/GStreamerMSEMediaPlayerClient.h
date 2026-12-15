@@ -379,6 +379,7 @@ public:
     bool getStreamSyncMode(int32_t &streamSyncMode);
     ClientState getClientState();
     void handleStreamCollection(int32_t audioStreams, int32_t videoStreams, int32_t subtitleStreams);
+    void handleSelectedStreamCounts(int32_t audioStreams, int32_t videoStreams, int32_t subtitleStreams);
     void setBufferingLimit(uint32_t limitBufferingMs);
     uint32_t getBufferingLimit();
     void setUseBuffering(bool useBuffering);
@@ -411,6 +412,9 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
+    std::optional<int32_t> m_selectedAudioStreams;
+    std::optional<int32_t> m_selectedVideoStreams;
+    std::optional<int32_t> m_selectedSubtitleStreams;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

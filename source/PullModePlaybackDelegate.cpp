@@ -813,6 +813,8 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
             return FALSE;
         }
         int32_t videoStreams{0}, audioStreams{0}, textStreams{0};
+        int32_t selectedVideoStreams{0}, selectedAudioStreams{0}, selectedTextStreams{0};
+        bool hasVideoSelectionFlags{false}, hasAudioSelectionFlags{false}, hasTextSelectionFlags{false};
         GstStreamCollection *streamCollection{nullptr};
         gst_event_parse_stream_collection(event, &streamCollection);
         guint streamsSize = gst_stream_collection_get_size(streamCollection);
@@ -820,21 +822,41 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
         {
             auto *stream = gst_stream_collection_get_stream(streamCollection, i);
             auto type = gst_stream_get_stream_type(stream);
+            const GstStreamFlags flags{gst_stream_get_stream_flags(stream)};
+            const bool hasSelectionFlags{(flags & (GST_STREAM_FLAG_SELECT | GST_STREAM_FLAG_UNSELECT)) != 0};
             if (type & GST_STREAM_TYPE_AUDIO)
             {
                 ++audioStreams;
+                hasAudioSelectionFlags = hasAudioSelectionFlags || hasSelectionFlags;
+                if (flags & GST_STREAM_FLAG_SELECT)
+                {
+                    ++selectedAudioStreams;
+                }
             }
             else if (type & GST_STREAM_TYPE_VIDEO)
             {
                 ++videoStreams;
+                hasVideoSelectionFlags = hasVideoSelectionFlags || hasSelectionFlags;
+                if (flags & GST_STREAM_FLAG_SELECT)
+                {
+                    ++selectedVideoStreams;
+                }
             }
             else if (type & GST_STREAM_TYPE_TEXT)
             {
                 ++textStreams;
+                hasTextSelectionFlags = hasTextSelectionFlags || hasSelectionFlags;
+                if (flags & GST_STREAM_FLAG_SELECT)
+                {
+                    ++selectedTextStreams;
+                }
             }
         }
         gst_object_unref(streamCollection);
         client->handleStreamCollection(audioStreams, videoStreams, textStreams);
+        client->handleSelectedStreamCounts(hasAudioSelectionFlags ? selectedAudioStreams : audioStreams,
+                                           hasVideoSelectionFlags ? selectedVideoStreams : videoStreams,
+                                           hasTextSelectionFlags ? selectedTextStreams : textStreams);
         client->sendAllSourcesAttachedIfPossible();
         break;
     }

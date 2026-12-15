@@ -2159,6 +2159,38 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldHandleStreamCollectionEventAllAttached)
     gst_object_unref(streamCollection);
 }
 
+TEST_F(GstreamerMseBaseSinkTests, ShouldCountSelectedAudioTracksForReadiness)
+{
+    GstStreamCollection *streamCollection{gst_stream_collection_new("test_stream")};
+    gst_stream_collection_add_stream(streamCollection, gst_stream_new("selected_audio", nullptr, GST_STREAM_TYPE_AUDIO,
+                                                                      GST_STREAM_FLAG_SELECT));
+    gst_stream_collection_add_stream(streamCollection, gst_stream_new("alternative_audio", nullptr,
+                                                                      GST_STREAM_TYPE_AUDIO, GST_STREAM_FLAG_UNSELECT));
+
+    RialtoMSEBaseSink *audioSink{createAudioSink()};
+    GstElement *pipeline{createPipelineWithSink(audioSink)};
+    GstContext *context{gst_context_new("streams-info", false)};
+    GstStructure *contextStructure{gst_context_writable_structure(context)};
+    gst_structure_set(contextStructure, "video-streams", G_TYPE_UINT, 0u, "audio-streams", G_TYPE_UINT, 2u,
+                      "text-streams", G_TYPE_UINT, 0u, nullptr);
+    gst_element_set_context(GST_ELEMENT_CAST(audioSink), context);
+    gst_context_unref(context);
+
+    setPausedState(pipeline, audioSink);
+    const int32_t kSourceId{audioSourceWillBeAttached(createAudioMediaSource())};
+    allSourcesWillBeAttached();
+    GstCaps *caps{createAudioCaps()};
+    setCaps(audioSink, caps);
+
+    EXPECT_TRUE(rialto_mse_base_sink_event(audioSink->priv->m_sinkPad, GST_OBJECT_CAST(audioSink),
+                                           gst_event_new_stream_collection(streamCollection)));
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+    gst_object_unref(streamCollection);
+}
+
 TEST_F(GstreamerMseBaseSinkTests, ShouldHandleStreamCollectionEventNotAllAttached)
 {
     GstStreamCollection *streamCollection{gst_stream_collection_new("test_stream")};
