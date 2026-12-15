@@ -35,12 +35,36 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <queue>
 #include <thread>
 #include <vector>
+
+/**
+ * @brief Diagnostics: resource usage counters of a thread at one point in time.
+ */
+struct WebAudioThreadUsage
+{
+    int64_t voluntarySwitches{0};   // The thread gave up the CPU: it waited for something
+    int64_t involuntarySwitches{0}; // The thread was taken off the CPU while it still wanted to run
+    int64_t majorFaults{0};
+    double cpuMs{0.0};
+    int cpu{-1};
+};
+
+/**
+ * @brief Diagnostics: usage of one step of the data path (latest occurrence, and the total to know the usual count).
+ */
+struct WebAudioStepUsage
+{
+    int64_t voluntarySwitches{0};
+    int64_t involuntarySwitches{0};
+    int64_t totalVoluntarySwitches{0};
+    int64_t occurrences{0};
+};
 
 class GStreamerWebAudioPlayerClient : public firebolt::rialto::IWebAudioPlayerClient,
                                       public std::enable_shared_from_this<GStreamerWebAudioPlayerClient>
@@ -267,6 +291,24 @@ private:
         uint32_t lastAvailableFrames{0};
         std::chrono::steady_clock::time_point lastWriteDone{};
 
+        // Context switches of the event loop thread per step. A slow step with its usual number of voluntary switches
+        // waited for a CPU after it was woken (or was woken late); extra voluntary switches mean it also blocked.
+        bool hasLoopIdleUsage{false};
+        WebAudioThreadUsage loopIdleUsage{}; // When the event loop finished the previous buffer
+        int dispatchCpuBefore{-1};
+        int dispatchCpuAfter{-1};
+        WebAudioStepUsage dispatchUsage{};
+        WebAudioStepUsage getBufferAvailableUsage{};
+        WebAudioStepUsage writeBufferUsage{};
+        WebAudioThreadUsage lastWriteUsage{};
+
+        // Context switches of the Rialto client IPC thread, which receives every reply (0 = thread not found)
+        int ipcThreadId{0};
+        int ipcThreadLookups{0}; // Since the counters were last read
+        bool hasIpcThreadUsage{false};
+        WebAudioThreadUsage ipcThreadUsage{};
+        WebAudioStepUsage ipcThreadStep{};
+
         // Summary of the current window
         std::chrono::steady_clock::time_point windowStart{};
         unsigned windowWrites{0};
@@ -309,4 +351,12 @@ private:
      */
     void recordWrite(std::chrono::steady_clock::time_point writeStart, std::chrono::steady_clock::time_point writeDone,
                      uint32_t framesWritten, bool fromNewBuffer);
+
+    /**
+     * @brief Diagnostics: updates the context switch counters after a write. Event loop thread only.
+     *
+     * @param[in] usage  : Usage of the event loop thread after the write.
+     * @param[in] logGap : True to log the counters of the gap that this write ended.
+     */
+    void recordWriteUsage(const WebAudioThreadUsage &usage, bool logGap);
 };

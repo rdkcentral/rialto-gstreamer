@@ -19,9 +19,12 @@
 #include "GStreamerWebAudioPlayerClient.h"
 #include "GstreamerCatLog.h"
 
+#include <dirent.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -32,6 +35,7 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -59,6 +63,8 @@ constexpr int kEventLoopRealtimePriority{23};
 // Diagnostics: client side timing of the web audio data path
 constexpr double kWriteGapLogThresholdMs{30.0};
 constexpr std::chrono::milliseconds kWriteSummaryPeriod{1000};
+constexpr char kIpcThreadName[]{"rialto-ipc"}; // Thread of the Rialto client library that receives every reply
+constexpr int kMaxIpcThreadLookups{3};
 
 double toMs(std::chrono::steady_clock::duration duration)
 {
@@ -95,25 +101,192 @@ void logDiagnostics(const char *function, int line, const char *format, ...)
 }
 
 /**
- * @brief Names the calling thread (the web audio event loop) and gives it the SCHED_RR real-time priority.
+ * @brief Gives the calling thread the SCHED_RR policy at the given priority.
+ *
+ * @retval 0 on success, the errno value otherwise.
+ */
+int setCurrentThreadRealtimePriority(int priority)
+{
+    struct sched_param param{};
+    param.sched_priority = priority;
+    return (sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &param) == 0) ? 0 : errno;
+}
+
+/**
+ * @brief Gets the real-time priority of the calling thread.
+ *
+ * @retval 0 if the thread does not have a real-time policy.
+ */
+int getCurrentThreadRealtimePriority()
+{
+    const int kPolicy{sched_getscheduler(0)};
+    struct sched_param param{};
+    const bool kIsRealtime{kPolicy >= 0 && ((kPolicy & ~SCHED_RESET_ON_FORK) == SCHED_RR ||
+                                            (kPolicy & ~SCHED_RESET_ON_FORK) == SCHED_FIFO)};
+    return (kIsRealtime && sched_getparam(0, &param) == 0) ? param.sched_priority : 0;
+}
+
+/**
+ * @brief Names the calling thread (the web audio event loop) and gives it its SCHED_RR real-time priority, or the highest
+ *        one this process is allowed to use.
+ *
+ * Applications usually run unprivileged in a container that limits the priority (RLIMIT_RTPRIO). Any real-time priority
+ * still runs ahead of every normal thread.
  */
 void configureEventLoopThread()
 {
     pthread_setname_np(pthread_self(), kEventLoopThreadName);
-    struct sched_param param{};
-    param.sched_priority = kEventLoopRealtimePriority;
-    if (sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &param) != 0)
+    const int kInheritedPriority{getCurrentThreadRealtimePriority()};
+    if (kInheritedPriority >= kEventLoopRealtimePriority)
     {
-        const int kError{errno};
+        // Inherited from the thread that created the event loop: never lower it
         logDiagnostics(__func__, __LINE__,
-                       "WebAudio client: event loop thread named '%s', failed to set real-time priority SCHED_RR %d: "
-                       "%s",
-                       kEventLoopThreadName, kEventLoopRealtimePriority, strerror(kError));
+                       "WebAudio client: event loop thread named '%s', already has real-time priority %d",
+                       kEventLoopThreadName, kInheritedPriority);
         return;
     }
-    logDiagnostics(__func__, __LINE__, "WebAudio client: event loop thread named '%s', real-time priority SCHED_RR %d",
-                   kEventLoopThreadName, kEventLoopRealtimePriority);
+    const int kError{setCurrentThreadRealtimePriority(kEventLoopRealtimePriority)};
+    if (0 == kError)
+    {
+        logDiagnostics(__func__, __LINE__,
+                       "WebAudio client: event loop thread named '%s', real-time priority SCHED_RR %d",
+                       kEventLoopThreadName, kEventLoopRealtimePriority);
+        return;
+    }
+
+    struct rlimit limit{};
+    if (getrlimit(RLIMIT_RTPRIO, &limit) != 0)
+    {
+        limit.rlim_cur = limit.rlim_max = 0;
+    }
+    const int kAllowedPriority{
+        static_cast<int>(std::min(limit.rlim_cur, static_cast<rlim_t>(kEventLoopRealtimePriority)))};
+    if (kAllowedPriority > kInheritedPriority && 0 == setCurrentThreadRealtimePriority(kAllowedPriority))
+    {
+        logDiagnostics(__func__, __LINE__,
+                       "WebAudio client: event loop thread named '%s', real-time priority SCHED_RR %d, the highest "
+                       "allowed (%d refused: %s, RLIMIT_RTPRIO %llu)",
+                       kEventLoopThreadName, kAllowedPriority, kEventLoopRealtimePriority, strerror(kError),
+                       static_cast<unsigned long long>(limit.rlim_cur));
+        return;
+    }
+    logDiagnostics(__func__, __LINE__,
+                   "WebAudio client: event loop thread named '%s', failed to set real-time priority SCHED_RR %d: %s, "
+                   "RLIMIT_RTPRIO %llu, keeping priority %d",
+                   kEventLoopThreadName, kEventLoopRealtimePriority, strerror(kError),
+                   static_cast<unsigned long long>(limit.rlim_cur), kInheritedPriority);
 }
+
+/**
+ * @brief Reads the usage counters of the calling thread.
+ */
+WebAudioThreadUsage getCurrentThreadUsage()
+{
+    WebAudioThreadUsage usage;
+    struct rusage data{};
+    if (getrusage(RUSAGE_THREAD, &data) == 0)
+    {
+        usage.voluntarySwitches = data.ru_nvcsw;
+        usage.involuntarySwitches = data.ru_nivcsw;
+        usage.majorFaults = data.ru_majflt;
+        usage.cpuMs = (data.ru_utime.tv_sec + data.ru_stime.tv_sec) * 1000.0 +
+                      (data.ru_utime.tv_usec + data.ru_stime.tv_usec) / 1000.0;
+    }
+    usage.cpu = sched_getcpu();
+    return usage;
+}
+
+/**
+ * @brief Adds the context switches between two samples to a step.
+ */
+void updateStepUsage(WebAudioStepUsage &step, const WebAudioThreadUsage &before, const WebAudioThreadUsage &after)
+{
+    step.voluntarySwitches = after.voluntarySwitches - before.voluntarySwitches;
+    step.involuntarySwitches = after.involuntarySwitches - before.involuntarySwitches;
+    step.totalVoluntarySwitches += step.voluntarySwitches;
+    ++step.occurrences;
+}
+
+/**
+ * @brief Average number of voluntary context switches of a step.
+ */
+double usualVoluntarySwitches(const WebAudioStepUsage &step)
+{
+    return step.occurrences > 0 ? static_cast<double>(step.totalVoluntarySwitches) / step.occurrences : 0.0;
+}
+
+/**
+ * @brief Reads a small /proc file of another thread of this process into a null terminated buffer.
+ */
+bool readThreadFile(int threadId, const char *file, char *buffer, size_t size)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/%s", threadId, file);
+    const int kFd{open(path, O_RDONLY | O_CLOEXEC)};
+    if (kFd < 0)
+    {
+        return false;
+    }
+    const ssize_t kLength{read(kFd, buffer, size - 1)};
+    close(kFd);
+    if (kLength <= 0)
+    {
+        return false;
+    }
+    buffer[kLength] = '\0';
+    return true;
+}
+
+/**
+ * @brief Finds a thread of this process by name.
+ *
+ * @retval The thread id, or 0 if there is no such thread.
+ */
+int findThread(const char *name)
+{
+    DIR *directory{opendir("/proc/self/task")};
+    if (!directory)
+    {
+        return 0;
+    }
+    int result{0};
+    const size_t kNameLength{strlen(name)};
+    while (const struct dirent *kEntry = readdir(directory))
+    {
+        const int kThreadId{atoi(kEntry->d_name)};
+        char threadName[32];
+        if (kThreadId > 0 && readThreadFile(kThreadId, "comm", threadName, sizeof(threadName)) &&
+            strncmp(threadName, name, kNameLength) == 0 && threadName[kNameLength] == '\n')
+        {
+            result = kThreadId;
+            break;
+        }
+    }
+    closedir(directory);
+    return result;
+}
+
+/**
+ * @brief Reads the context switch counters of another thread of this process.
+ */
+bool getThreadSwitches(int threadId, WebAudioThreadUsage &usage)
+{
+    char status[4096];
+    if (!readThreadFile(threadId, "status", status, sizeof(status)))
+    {
+        return false;
+    }
+    const char *kVoluntary{strstr(status, "\nvoluntary_ctxt_switches:")};
+    const char *kInvoluntary{strstr(status, "\nnonvoluntary_ctxt_switches:")};
+    if (!kVoluntary || !kInvoluntary)
+    {
+        return false;
+    }
+    usage.voluntarySwitches = strtoll(strchr(kVoluntary, ':') + 1, nullptr, 10);
+    usage.involuntarySwitches = strtoll(strchr(kInvoluntary, ':') + 1, nullptr, 10);
+    return true;
+}
+
 bool parseGstStructureFormat(const std::string &format, uint32_t &sampleSize, bool &isBigEndian, bool &isSigned,
                              bool &isFloat)
 {
@@ -257,6 +430,8 @@ bool GStreamerWebAudioPlayerClient::open(GstCaps *caps)
 
                     // Diagnostics: start a new measurement, and record what the server reports
                     m_writeDiagnostics = WriteDiagnostics{};
+                    m_writeDiagnostics.ipcThreadId = findThread(kIpcThreadName);
+                    m_writeDiagnostics.ipcThreadLookups = 1;
                     logDiagnostics(__func__, __LINE__,
                                    "WebAudio client diagnostics: player opened, server device info preferred %u / "
                                    "maximum %u frames, deferred play %s; %u Hz, %u channel(s), %u bytes per frame",
@@ -406,6 +581,13 @@ bool GStreamerWebAudioPlayerClient::notifyNewSample(GstBuffer *buf)
             {
                 // Diagnostics: record where the time went before this buffer reached the event loop
                 WriteDiagnostics &diag{m_writeDiagnostics};
+                const WebAudioThreadUsage kLoopUsage{getCurrentThreadUsage()};
+                if (diag.hasLoopIdleUsage)
+                {
+                    updateStepUsage(diag.dispatchUsage, diag.loopIdleUsage, kLoopUsage);
+                    diag.dispatchCpuBefore = diag.loopIdleUsage.cpu;
+                    diag.dispatchCpuAfter = kLoopUsage.cpu;
+                }
                 const bool kHasReturn{isSet(m_lastReturnToApplication)};
                 diag.arrivalGapMs = diag.hasArrival ? toMs(kArrival - diag.lastArrival) : 0.0;
                 diag.idleMs = kHasReturn ? toMs(kArrival - m_lastReturnToApplication) : 0.0;
@@ -435,6 +617,9 @@ bool GStreamerWebAudioPlayerClient::notifyNewSample(GstBuffer *buf)
                 }
                 pushSamples();
                 result = true;
+
+                diag.loopIdleUsage = getCurrentThreadUsage();
+                diag.hasLoopIdleUsage = true;
             }
         });
 
@@ -455,9 +640,12 @@ void GStreamerWebAudioPlayerClient::pushSamples()
     uint32_t availableFrames = 0u;
     do
     {
+        const WebAudioThreadUsage kUsageBeforeGetBufferAvailable{getCurrentThreadUsage()};
         const auto kGetBufferAvailableStart{std::chrono::steady_clock::now()};
         const bool kGotBufferAvailable{m_clientBackend->getBufferAvailable(availableFrames)};
         m_writeDiagnostics.getBufferAvailableMs = toMs(std::chrono::steady_clock::now() - kGetBufferAvailableStart);
+        updateStepUsage(m_writeDiagnostics.getBufferAvailableUsage, kUsageBeforeGetBufferAvailable,
+                        getCurrentThreadUsage());
         m_writeDiagnostics.windowMaxGetBufferAvailableMs =
             std::max(m_writeDiagnostics.windowMaxGetBufferAvailableMs, m_writeDiagnostics.getBufferAvailableMs);
         m_writeDiagnostics.lastAvailableFrames = kGotBufferAvailable ? availableFrames : 0;
@@ -492,6 +680,7 @@ void GStreamerWebAudioPlayerClient::pushSamples()
                 }
                 else
                 {
+                    const WebAudioThreadUsage kUsageBeforeWrite{getCurrentThreadUsage()};
                     const auto kWriteStart{std::chrono::steady_clock::now()};
                     if (!m_clientBackend->writeBuffer(framesToWrite, bufferMap.data))
                     {
@@ -500,8 +689,14 @@ void GStreamerWebAudioPlayerClient::pushSamples()
                     }
                     else
                     {
-                        recordWrite(kWriteStart, std::chrono::steady_clock::now(), framesToWrite,
-                                    !m_writeDiagnostics.arrivalConsumed);
+                        const auto kWriteDone{std::chrono::steady_clock::now()};
+                        const WebAudioThreadUsage kUsageAfterWrite{getCurrentThreadUsage()};
+                        const bool kFromNewBuffer{!m_writeDiagnostics.arrivalConsumed};
+                        const bool kIsGap{isSet(m_writeDiagnostics.lastWriteDone) &&
+                                          toMs(kWriteDone - m_writeDiagnostics.lastWriteDone) >= kWriteGapLogThresholdMs};
+                        updateStepUsage(m_writeDiagnostics.writeBufferUsage, kUsageBeforeWrite, kUsageAfterWrite);
+                        recordWrite(kWriteStart, kWriteDone, framesToWrite, kFromNewBuffer);
+                        recordWriteUsage(kUsageAfterWrite, kIsGap && kFromNewBuffer);
                         m_writeDiagnostics.arrivalConsumed = true;
                     }
                     gst_buffer_unmap(buffer, &bufferMap);
@@ -615,6 +810,67 @@ void GStreamerWebAudioPlayerClient::recordWrite(std::chrono::steady_clock::time_
         diag.windowMaxGetBufferAvailableMs = 0.0;
         diag.windowMaxWriteBufferMs = 0.0;
     }
+}
+
+void GStreamerWebAudioPlayerClient::recordWriteUsage(const WebAudioThreadUsage &usage, bool logGap)
+{
+    WriteDiagnostics &diag{m_writeDiagnostics};
+
+    WebAudioThreadUsage ipcThreadUsage;
+    const bool kHasIpcThreadUsage{diag.ipcThreadId > 0 && getThreadSwitches(diag.ipcThreadId, ipcThreadUsage)};
+    if (kHasIpcThreadUsage)
+    {
+        diag.ipcThreadLookups = 0;
+    }
+    else
+    {
+        // Not found, not readable, or replaced by a new thread after a reconnection. Look for it again, once per summary
+        // period and only a few times: the lookup reads a file per thread, and this is the audio path.
+        diag.ipcThreadId = 0;
+        if (1 == diag.windowWrites && diag.ipcThreadLookups < kMaxIpcThreadLookups)
+        {
+            diag.ipcThreadId = findThread(kIpcThreadName);
+            ++diag.ipcThreadLookups;
+        }
+    }
+    const bool kHasIpcThreadStep{kHasIpcThreadUsage && diag.hasIpcThreadUsage};
+    if (kHasIpcThreadStep)
+    {
+        updateStepUsage(diag.ipcThreadStep, diag.ipcThreadUsage, ipcThreadUsage);
+    }
+
+    if (logGap)
+    {
+        char ipcThread[96]{"not available"};
+        if (kHasIpcThreadStep)
+        {
+            snprintf(ipcThread, sizeof(ipcThread), "%lld/%lld (usually %.1f)",
+                     static_cast<long long>(diag.ipcThreadStep.voluntarySwitches),
+                     static_cast<long long>(diag.ipcThreadStep.involuntarySwitches),
+                     usualVoluntarySwitches(diag.ipcThreadStep));
+        }
+        logDiagnostics(__func__, __LINE__,
+                       "WebAudio client: gap context switches, voluntary/involuntary (usual voluntary): event loop "
+                       "dispatch %lld/%lld (usually %.1f), getBufferAvailable %lld/%lld (usually %.1f), writeBuffer "
+                       "%lld/%lld (usually %.1f); %s over the whole gap %s; event loop used %.1f ms CPU, %lld major "
+                       "page fault(s), CPU core %d before and %d after the dispatch",
+                       static_cast<long long>(diag.dispatchUsage.voluntarySwitches),
+                       static_cast<long long>(diag.dispatchUsage.involuntarySwitches),
+                       usualVoluntarySwitches(diag.dispatchUsage),
+                       static_cast<long long>(diag.getBufferAvailableUsage.voluntarySwitches),
+                       static_cast<long long>(diag.getBufferAvailableUsage.involuntarySwitches),
+                       usualVoluntarySwitches(diag.getBufferAvailableUsage),
+                       static_cast<long long>(diag.writeBufferUsage.voluntarySwitches),
+                       static_cast<long long>(diag.writeBufferUsage.involuntarySwitches),
+                       usualVoluntarySwitches(diag.writeBufferUsage), kIpcThreadName, ipcThread,
+                       usage.cpuMs - diag.lastWriteUsage.cpuMs,
+                       static_cast<long long>(usage.majorFaults - diag.lastWriteUsage.majorFaults),
+                       diag.dispatchCpuBefore, diag.dispatchCpuAfter);
+    }
+
+    diag.lastWriteUsage = usage;
+    diag.ipcThreadUsage = ipcThreadUsage;
+    diag.hasIpcThreadUsage = kHasIpcThreadUsage;
 }
 
 bool GStreamerWebAudioPlayerClient::isNewConfig(const std::string &audioMimeType,
