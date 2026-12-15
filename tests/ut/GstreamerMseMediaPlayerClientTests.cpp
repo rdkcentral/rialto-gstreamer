@@ -45,7 +45,7 @@ constexpr int64_t kPosition{123};
 constexpr int32_t kUnknownSourceId{-1};
 constexpr size_t kFrameCount{1};
 constexpr uint32_t kNeedDataRequestId{2};
-const std::shared_ptr<firebolt::rialto::MediaPlayerShmInfo> kShmInfo{nullptr};
+const firebolt::rialto::MediaPlayerShmInfo *kShmInfo{nullptr};
 const std::string kUrl{"mse://1"};
 constexpr firebolt::rialto::MediaType kMediaType{firebolt::rialto::MediaType::MSE};
 const std::string kMimeType{""};
