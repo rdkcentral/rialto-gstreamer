@@ -417,7 +417,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterG
     bufferPullerWillBeCreated();
 
     expectCallInEventLoop();
-    m_sut->handleStreamCollection(1, 1, 0, true);
+    m_sut->handleStreamCollection(1, 1, 1);
 
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
         std::make_unique<StrictMock<MediaSourceMock>>()};
@@ -437,8 +437,6 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterG
     attachSource(m_videoSink, firebolt::rialto::MediaSourceType::VIDEO);
 
     expectCallInEventLoop();
-    m_sut->handleStreamCollection(1, 1, 1, true);
-    expectCallInEventLoop();
     EXPECT_EQ(ClientState::IDLE, m_sut->getClientState());
 
     bool generationCommitAllowed{false};
@@ -450,64 +448,13 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterG
                 return true;
             }));
     expectCallInEventLoop();
-    EXPECT_EQ(std::optional<bool>{false},
-              m_sut->completeSourceAttachment(kSourceId, [](const std::function<void()> &) { return false; }));
+    EXPECT_EQ(std::optional<bool>{false}, m_sut->completeSourceAttachment(kSourceId, []() { return false; }));
 
     generationCommitAllowed = true;
     expectCallInEventLoop();
-    EXPECT_EQ(std::optional<bool>{true}, m_sut->completeSourceAttachment(kSourceId,
-                                                                         [](const std::function<void()> &commit)
-                                                                         {
-                                                                             commit();
-                                                                             return true;
-                                                                         }));
+    EXPECT_EQ(std::optional<bool>{true}, m_sut->completeSourceAttachment(kSourceId, []() { return true; }));
     expectCallInEventLoop();
     EXPECT_EQ(ClientState::READY, m_sut->getClientState());
-
-    gst_object_unref(m_audioSink);
-    EXPECT_CALL(*m_delegateMock, changeState(_)).Times(testing::AnyNumber()).WillRepeatedly(Return(GST_STATE_CHANGE_SUCCESS));
-    gst_element_set_state(GST_ELEMENT_CAST(m_videoSink), GST_STATE_NULL);
-    gst_object_unref(m_videoSink);
-}
-
-TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepAuthoritativeZeroSubtitleCount)
-{
-    constexpr int32_t kSubtitleSourceId{20000};
-    m_audioSink = createSinkWithMockedDelegate();
-    bufferPullerWillBeCreated();
-
-    expectCallInEventLoop();
-    m_sut->handleStreamCollection(1, 1, 0);
-
-    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> subtitleSource{
-        std::make_unique<StrictMock<MediaSourceMock>>()};
-    subtitleSource->setId(kSubtitleSourceId);
-    StrictMock<MediaSourceMock> &subtitleSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*subtitleSource)};
-    EXPECT_CALL(subtitleSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
-    expectCallInEventLoop();
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(subtitleSource.get()))).WillOnce(Return(true));
-    EXPECT_CALL(*m_delegateMock, setSourceId(kSubtitleSourceId));
-    ASSERT_TRUE(m_sut->attachSource(subtitleSource, m_audioSink, m_delegateMock, []() { return true; }, true));
-
-    bufferPullerWillBeCreated();
-    attachSource(m_audioSink, firebolt::rialto::MediaSourceType::AUDIO);
-    m_videoSink = createVideoSink();
-    rialto_mse_base_sink_initialise_delegate(m_videoSink, m_delegateMock);
-    bufferPullerWillBeCreated();
-    attachSource(m_videoSink, firebolt::rialto::MediaSourceType::VIDEO);
-
-    expectCallInEventLoop();
-    m_sut->handleStreamCollection(1, 1, 1, true);
-
-    expectCallInEventLoop();
-    EXPECT_EQ(std::optional<bool>{true}, m_sut->completeSourceAttachment(kSubtitleSourceId,
-                                                                         [](const std::function<void()> &commit)
-                                                                         {
-                                                                             commit();
-                                                                             return true;
-                                                                         }));
-    expectCallInEventLoop();
-    EXPECT_EQ(ClientState::IDLE, m_sut->getClientState());
 
     gst_object_unref(m_audioSink);
     EXPECT_CALL(*m_delegateMock, changeState(_)).Times(testing::AnyNumber()).WillRepeatedly(Return(GST_STATE_CHANGE_SUCCESS));

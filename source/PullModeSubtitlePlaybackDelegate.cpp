@@ -186,8 +186,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     const std::optional<bool> completionResult =
                         client->completeSourceAttachment(attachedSourceId,
                                                          [this, attachmentGeneration, &appliedMute,
-                                                          &appliedTextTrackIdentifier,
-                                                          &appliedOffset](const std::function<void()> &commit)
+                                                          &appliedTextTrackIdentifier, &appliedOffset]()
                                                          {
                                                              std::unique_lock lock{m_mutex};
                                                              if (!m_acceptingAttachments.load() ||
@@ -216,7 +215,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                              m_isTextTrackIdentifierQueued = false;
                                                              m_queuedOffset.reset();
                                                              m_sourceAttached = true;
-                                                             commit();
                                                              return true;
                                                          });
 

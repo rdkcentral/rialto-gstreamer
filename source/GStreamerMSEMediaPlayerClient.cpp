@@ -886,8 +886,9 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
     return result;
 }
 
-std::optional<bool> GStreamerMSEMediaPlayerClient::completeSourceAttachment(
-    int32_t sourceId, const std::function<bool(const std::function<void()> &)> &commitIfAttachmentCurrent)
+std::optional<bool>
+GStreamerMSEMediaPlayerClient::completeSourceAttachment(int32_t sourceId,
+                                                        const std::function<bool()> &commitIfAttachmentCurrent)
 {
     std::optional<bool> completed;
     if (!m_backendQueue->callInEventLoop(
@@ -895,12 +896,12 @@ std::optional<bool> GStreamerMSEMediaPlayerClient::completeSourceAttachment(
             {
                 if (m_pendingSourceAttachments.find(sourceId) != m_pendingSourceAttachments.end())
                 {
-                    completed = commitIfAttachmentCurrent(
-                        [this, sourceId]()
-                        {
-                            m_pendingSourceAttachments.erase(sourceId);
-                            sendAllSourcesAttachedIfPossibleInternal();
-                        });
+                    completed = commitIfAttachmentCurrent();
+                    if (completed.value())
+                    {
+                        m_pendingSourceAttachments.erase(sourceId);
+                        sendAllSourcesAttachedIfPossibleInternal();
+                    }
                 }
             }))
     {
@@ -1258,36 +1259,17 @@ ClientState GStreamerMSEMediaPlayerClient::getClientState()
 }
 
 void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams, int32_t videoStreams,
-                                                           int32_t subtitleStreams, bool isFallback)
+                                                           int32_t subtitleStreams)
 {
     m_backendQueue->callInEventLoop(
         [&]()
         {
-            if (!isFallback)
-            {
-                if (!m_hasAuthoritativeStreamCollection)
-                {
-                    m_audioStreams = audioStreams;
-                    m_videoStreams = videoStreams;
-                    m_subtitleStreams = subtitleStreams;
-                    m_hasAuthoritativeStreamCollection = true;
-                }
-            }
-            else if (!m_hasAuthoritativeStreamCollection)
-            {
-                if (m_audioStreams == UNKNOWN_STREAMS_NUMBER)
-                {
-                    m_audioStreams = audioStreams;
-                }
-                if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
-                {
-                    m_videoStreams = videoStreams;
-                }
-                if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER || (m_subtitleStreams == 0 && subtitleStreams > 0))
-                {
-                    m_subtitleStreams = subtitleStreams;
-                }
-            }
+            if (m_audioStreams == UNKNOWN_STREAMS_NUMBER)
+                m_audioStreams = audioStreams;
+            if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
+                m_videoStreams = videoStreams;
+            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
+                m_subtitleStreams = subtitleStreams;
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);

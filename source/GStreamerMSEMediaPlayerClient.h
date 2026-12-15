@@ -345,9 +345,8 @@ public:
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
                       const std::function<bool()> &attachmentIsCurrent = {}, bool deferAllSourcesAttached = false);
-    std::optional<bool>
-    completeSourceAttachment(int32_t sourceId,
-                             const std::function<bool(const std::function<void()> &)> &commitIfAttachmentCurrent);
+    std::optional<bool> completeSourceAttachment(int32_t sourceId,
+                                                 const std::function<bool()> &commitIfAttachmentCurrent);
     void removeSource(int32_t sourceId);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
@@ -379,8 +378,7 @@ public:
     bool setStreamSyncMode(int32_t sourceId, int32_t streamSyncMode);
     bool getStreamSyncMode(int32_t &streamSyncMode);
     ClientState getClientState();
-    void handleStreamCollection(int32_t audioStreams, int32_t videoStreams, int32_t subtitleStreams,
-                                bool isFallback = false);
+    void handleStreamCollection(int32_t audioStreams, int32_t videoStreams, int32_t subtitleStreams);
     void setBufferingLimit(uint32_t limitBufferingMs);
     uint32_t getBufferingLimit();
     void setUseBuffering(bool useBuffering);
@@ -413,7 +411,6 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
-    bool m_hasAuthoritativeStreamCollection{false};
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

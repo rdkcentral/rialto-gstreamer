@@ -1139,7 +1139,6 @@ bool PullModePlaybackDelegate::attachToMediaClientAndSetStreamsNumber(const uint
 bool PullModePlaybackDelegate::setStreamsNumber(GstObject *parentObject)
 {
     int32_t videoStreams{-1}, audioStreams{-1}, subtitleStreams{-1};
-    bool isFallback{false};
 
     GstContext *context = gst_element_get_context(m_sink, "streams-info");
     if (context)
@@ -1174,7 +1173,6 @@ bool PullModePlaybackDelegate::setStreamsNumber(GstObject *parentObject)
     }
     else
     {
-        isFallback = true;
         // The default value of streams is V:1, A:1, S:0
         // Changing the default setting via properties is considered as DEPRECATED
         subtitleStreams = 0;
@@ -1215,7 +1213,7 @@ bool PullModePlaybackDelegate::setStreamsNumber(GstObject *parentObject)
         return false;
     }
 
-    client->handleStreamCollection(audioStreams, videoStreams, subtitleStreams, isFallback);
+    client->handleStreamCollection(audioStreams, videoStreams, subtitleStreams);
 
     return true;
 }
