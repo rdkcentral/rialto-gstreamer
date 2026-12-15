@@ -412,12 +412,12 @@ protected:
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterGenerationCommit)
 {
-    constexpr int32_t kSourceId{1};
+    constexpr int32_t kSourceId{10000};
     m_audioSink = createSinkWithMockedDelegate();
     bufferPullerWillBeCreated();
 
     expectCallInEventLoop();
-    m_sut->handleStreamCollection(0, 0, 1);
+    m_sut->handleStreamCollection(1, 1, 0);
 
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
         std::make_unique<StrictMock<MediaSourceMock>>()};
@@ -428,6 +428,18 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterG
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(true));
     EXPECT_CALL(*m_delegateMock, setSourceId(kSourceId));
     ASSERT_TRUE(m_sut->attachSource(mediaSource, m_audioSink, m_delegateMock, []() { return true; }, true));
+
+    bufferPullerWillBeCreated();
+    attachSource(m_audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+    m_videoSink = createVideoSink();
+    rialto_mse_base_sink_initialise_delegate(m_videoSink, m_delegateMock);
+    bufferPullerWillBeCreated();
+    attachSource(m_videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 1, 1);
+    expectCallInEventLoop();
+    EXPECT_EQ(ClientState::IDLE, m_sut->getClientState());
 
     bool generationCommitAllowed{false};
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached())
@@ -449,8 +461,13 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterG
                                                                              commit();
                                                                              return true;
                                                                          }));
+    expectCallInEventLoop();
+    EXPECT_EQ(ClientState::READY, m_sut->getClientState());
 
     gst_object_unref(m_audioSink);
+    EXPECT_CALL(*m_delegateMock, changeState(_)).Times(testing::AnyNumber()).WillRepeatedly(Return(GST_STATE_CHANGE_SUCCESS));
+    gst_element_set_state(GST_ELEMENT_CAST(m_videoSink), GST_STATE_NULL);
+    gst_object_unref(m_videoSink);
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDestroyBackend)

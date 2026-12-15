@@ -1267,7 +1267,7 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
                 m_audioStreams = audioStreams;
             if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
                 m_videoStreams = videoStreams;
-            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
+            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER || (m_subtitleStreams == 0 && subtitleStreams > 0))
                 m_subtitleStreams = subtitleStreams;
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
@@ -1338,15 +1338,16 @@ bool GStreamerMSEMediaPlayerClient::checkIfAllAttachedSourcesInStates(const std:
 
 bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
 {
+    if (!m_pendingSourceAttachments.empty())
+    {
+        return false;
+    }
+
     int32_t attachedVideoSources = 0;
     int32_t attachedAudioSources = 0;
     int32_t attachedSubtitleSources = 0;
     for (auto &source : m_attachedSources)
     {
-        if (m_pendingSourceAttachments.find(source.first) != m_pendingSourceAttachments.end())
-        {
-            continue;
-        }
         if (source.second.getType() == firebolt::rialto::MediaSourceType::VIDEO)
         {
             attachedVideoSources++;
