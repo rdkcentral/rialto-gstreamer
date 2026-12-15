@@ -381,7 +381,6 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemoveSourceWhenTeardownRacesWithAtt
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
     g_object_set(sink, "mute", kMute, nullptr);
-    allSourcesWillBeAttached();
 
     testing::Sequence attachmentSequence;
     EXPECT_CALL(m_mediaPipelineMock,
@@ -411,6 +410,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemoveSourceWhenTeardownRacesWithAtt
                 source->setId(kSecondSourceId);
                 return true;
             }));
+    EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).InSequence(attachmentSequence).WillOnce(Return(true));
 
     testing::Sequence removalSequence;
     EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).InSequence(removalSequence).WillOnce(Return(true));

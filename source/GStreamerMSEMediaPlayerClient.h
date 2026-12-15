@@ -343,7 +343,9 @@ public:
     void processAudioGap(int64_t position, uint32_t duration, int64_t discontinuityGap, bool audioAac);
 
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
-                      RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+                      RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
+                      const std::function<bool()> &attachmentIsCurrent = {}, bool deferAllSourcesAttached = false);
+    void completeSourceAttachment(int32_t sourceId);
     void removeSource(int32_t sourceId);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
@@ -397,6 +399,7 @@ private:
     std::mutex m_playbackInfoMutex;
     mutable std::mutex m_frameCountersMutex;
     std::unordered_map<int32_t, AttachedSource> m_attachedSources;
+    std::unordered_set<int32_t> m_pendingSourceAttachments;
     mutable std::map<int32_t, firebolt::rialto::VideoFrameCounters> m_lastCounters;
     std::unordered_set<uint32_t> m_subscribedMetricTypes;
     std::mutex m_metricSubscriptionMutex;

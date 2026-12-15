@@ -802,7 +802,9 @@ void GStreamerMSEMediaPlayerClient::processAudioGap(int64_t position, uint32_t d
 
 bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                                                  RialtoMSEBaseSink *rialtoSink,
-                                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
+                                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
+                                                 const std::function<bool()> &attachmentIsCurrent,
+                                                 bool deferAllSourcesAttached)
 {
     if (source->getType() != firebolt::rialto::MediaSourceType::AUDIO &&
         source->getType() != firebolt::rialto::MediaSourceType::VIDEO &&
@@ -816,10 +818,25 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            if (attachmentIsCurrent && !attachmentIsCurrent())
+            {
+                return;
+            }
+
             result = m_clientBackend->attachSource(source);
 
             if (result)
             {
+                if (attachmentIsCurrent && !attachmentIsCurrent())
+                {
+                    if (!m_clientBackend->removeSource(source->getId()))
+                    {
+                        GST_WARNING("Failed to roll back cancelled source attachment %d", source->getId());
+                    }
+                    result = false;
+                    return;
+                }
+
                 std::shared_ptr<BufferParser> bufferParser;
                 if (source->getType() == firebolt::rialto::MediaSourceType::AUDIO)
                 {
@@ -843,16 +860,42 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                 {
                     m_attachedSources.emplace(source->getId(),
                                               AttachedSource(rialtoSink, bufferPuller, delegate, source->getType()));
+                    if (deferAllSourcesAttached)
+                    {
+                        m_pendingSourceAttachments.insert(source->getId());
+                    }
                     delegate->setSourceId(source->getId());
                     m_flushAndDataSynchronizer.addSource(source->getId());
                     bufferPuller->start();
                 }
+
+                if (attachmentIsCurrent && !attachmentIsCurrent())
+                {
+                    removeSource(source->getId());
+                    result = false;
+                    return;
+                }
             }
 
-            sendAllSourcesAttachedIfPossibleInternal();
+            if (!deferAllSourcesAttached || !result)
+            {
+                sendAllSourcesAttachedIfPossibleInternal();
+            }
         });
 
     return result;
+}
+
+void GStreamerMSEMediaPlayerClient::completeSourceAttachment(int32_t sourceId)
+{
+    m_backendQueue->callInEventLoop(
+        [this, sourceId]()
+        {
+            if (m_pendingSourceAttachments.erase(sourceId) > 0)
+            {
+                sendAllSourcesAttachedIfPossibleInternal();
+            }
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossible()
@@ -907,6 +950,7 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
             }
 
             m_attachedSources.erase(sourceId);
+            m_pendingSourceAttachments.erase(sourceId);
             m_flushAndDataSynchronizer.removeSource(sourceId);
         });
 }
@@ -1288,6 +1332,10 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
     int32_t attachedSubtitleSources = 0;
     for (auto &source : m_attachedSources)
     {
+        if (m_pendingSourceAttachments.find(source.first) != m_pendingSourceAttachments.end())
+        {
+            continue;
+        }
         if (source.second.getType() == firebolt::rialto::MediaSourceType::VIDEO)
         {
             attachedVideoSources++;
