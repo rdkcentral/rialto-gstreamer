@@ -40,7 +40,6 @@ private:
 
 private:
     mutable std::mutex m_mutex;
-    std::mutex m_textTrackIdentifierMutex;
     std::atomic<uint64_t> m_attachmentGeneration{0};
     std::atomic<bool> m_acceptingAttachments{false};
     std::string m_textTrackIdentifier{};

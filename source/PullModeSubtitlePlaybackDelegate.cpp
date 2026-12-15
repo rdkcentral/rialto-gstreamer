@@ -370,23 +370,29 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             break;
         }
 
-        const std::string textTrackIdentifierCopy{textTrackIdentifier};
-        std::unique_lock textTrackLock{m_textTrackIdentifierMutex};
+        std::string textTrackIdentifierToApply{textTrackIdentifier};
         {
-            std::unique_lock sinkLock{m_sinkMutex};
+            std::unique_lock lock{m_mutex};
+            m_textTrackIdentifier = textTrackIdentifierToApply;
+            if (!client || !m_sourceAttached)
             {
-                std::unique_lock lock{m_mutex};
-                m_textTrackIdentifier = textTrackIdentifierCopy;
-                if (!client || !m_sourceAttached)
-                {
-                    GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
-                    m_isTextTrackIdentifierQueued = true;
-                    break;
-                }
+                GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
+                m_isTextTrackIdentifierQueued = true;
+                break;
             }
         }
 
-        client->setTextTrackIdentifier(textTrackIdentifierCopy);
+        while (true)
+        {
+            client->setTextTrackIdentifier(textTrackIdentifierToApply);
+
+            std::unique_lock lock{m_mutex};
+            if (textTrackIdentifierToApply == m_textTrackIdentifier)
+            {
+                break;
+            }
+            textTrackIdentifierToApply = m_textTrackIdentifier;
+        }
         break;
     }
     case Property::WindowId:

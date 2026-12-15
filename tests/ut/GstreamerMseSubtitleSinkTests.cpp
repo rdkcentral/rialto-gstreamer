@@ -469,6 +469,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMutePropertyWithoutSourceAt
 
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
 {
+    const std::string kUpdatedTextTrackIdentifier{"UPDATED_TEXT"};
     RialtoMSEBaseSink *sink = createSubtitleSink();
     GstElement *pipeline = createPipelineWithSink(sink);
 
@@ -479,9 +480,15 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
 
+    std::string backendTextTrackIdentifier{kTextTrackIdentifier};
     EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
         .Times(2)
-        .WillRepeatedly(DoAll(SetArgReferee<0>(kTextTrackIdentifier), Return(true)));
+        .WillRepeatedly(Invoke(
+            [&](auto &textTrackIdentifier)
+            {
+                textTrackIdentifier = backendTextTrackIdentifier;
+                return true;
+            }));
     EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier(kTextTrackIdentifier))
         .WillOnce(Invoke(
             [&]()
@@ -497,13 +504,27 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
                 {
                     delegate->handleFlushCompleted();
                 }
+                GValue nestedUpdate = G_VALUE_INIT;
+                g_value_init(&nestedUpdate, G_TYPE_STRING);
+                g_value_set_string(&nestedUpdate, kUpdatedTextTrackIdentifier.c_str());
+                sink->priv->m_delegate->setProperty(IPlaybackDelegate::Property::TextTrackIdentifier, &nestedUpdate);
+                g_value_unset(&nestedUpdate);
+                backendTextTrackIdentifier = kTextTrackIdentifier;
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier(kUpdatedTextTrackIdentifier))
+        .Times(2)
+        .WillRepeatedly(Invoke(
+            [&](const auto &textTrackIdentifier)
+            {
+                backendTextTrackIdentifier = textTrackIdentifier;
                 return true;
             }));
     g_object_set(sink, "text-track-identifier", kTextTrackIdentifier.c_str(), nullptr);
 
     gchar *textTrackId{nullptr};
     g_object_get(sink, "text-track-identifier", &textTrackId, nullptr);
-    EXPECT_EQ(kTextTrackIdentifier, std::string{textTrackId});
+    EXPECT_EQ(kUpdatedTextTrackIdentifier, std::string{textTrackId});
     g_free(textTrackId);
 
     setNullState(pipeline, kSourceId);
