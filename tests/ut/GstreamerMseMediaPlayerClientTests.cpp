@@ -33,8 +33,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <future>
+#include <thread>
 
 using firebolt::rialto::MediaSourceMock;
 using firebolt::rialto::client::MediaPlayerClientBackendMock;
@@ -415,6 +417,59 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDestroyBackend)
     expectCallInEventLoop();
     m_sut->destroyClientBackend();
     EXPECT_FALSE(m_sut->createBackend()); // Operation should fail when client backend is null
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRemoveSourceWhenAttachmentIsInvalidatedDuringBackendAttach)
+{
+    constexpr int32_t kSourceId{30000};
+    constexpr firebolt::rialto::MediaSourceType kSourceType{firebolt::rialto::MediaSourceType::SUBTITLE};
+    RialtoMSEBaseSink *sink = createSinkWithMockedDelegate();
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    mediaSource->setId(kSourceId);
+    StrictMock<MediaSourceMock> &mediaSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*mediaSource)};
+    EXPECT_CALL(mediaSourceMock, getType()).WillRepeatedly(Return(kSourceType));
+
+    std::atomic<bool> attachmentIsCurrent{true};
+    std::promise<void> attachStartedPromise;
+    std::promise<void> resumeAttachPromise;
+    std::shared_future<void> resumeAttach{resumeAttachPromise.get_future()};
+    EXPECT_CALL(m_messageQueueMock, callInEventLoop(_))
+        .WillOnce(Invoke(
+            [](const auto &func)
+            {
+                std::thread backendThread{func};
+                backendThread.join();
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get())))
+        .WillOnce(Invoke(
+            [&](auto &source)
+            {
+                source->setId(kSourceId);
+                attachStartedPromise.set_value();
+                resumeAttach.wait();
+                return true;
+            }));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(kSourceId)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
+    EXPECT_CALL(*m_delegateMock, setSourceId(_)).Times(0);
+
+    bool attachResult{true};
+    std::thread attachThread{[&]()
+                             {
+                                 attachResult = m_sut->attachSource(mediaSource, sink, m_delegateMock,
+                                                                    [&]() { return attachmentIsCurrent.load(); });
+                             }};
+    const bool didStartAttach{attachStartedPromise.get_future().wait_for(std::chrono::seconds{5}) ==
+                              std::future_status::ready};
+    attachmentIsCurrent.store(false);
+    resumeAttachPromise.set_value();
+    attachThread.join();
+
+    EXPECT_TRUE(didStartAttach);
+    EXPECT_FALSE(attachResult);
+    gst_object_unref(sink);
 }
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyDuration)
