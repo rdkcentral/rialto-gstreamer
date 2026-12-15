@@ -438,11 +438,17 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterG
                 return true;
             }));
     expectCallInEventLoop();
-    m_sut->completeSourceAttachment(kSourceId, [](const std::function<void()> &) {});
+    EXPECT_EQ(std::optional<bool>{false},
+              m_sut->completeSourceAttachment(kSourceId, [](const std::function<void()> &) { return false; }));
 
     generationCommitAllowed = true;
     expectCallInEventLoop();
-    m_sut->completeSourceAttachment(kSourceId, [](const std::function<void()> &commit) { commit(); });
+    EXPECT_EQ(std::optional<bool>{true}, m_sut->completeSourceAttachment(kSourceId,
+                                                                         [](const std::function<void()> &commit)
+                                                                         {
+                                                                             commit();
+                                                                             return true;
+                                                                         }));
 
     gst_object_unref(m_audioSink);
 }

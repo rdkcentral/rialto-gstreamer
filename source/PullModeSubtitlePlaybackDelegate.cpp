@@ -90,14 +90,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::unique_lock lock{m_mutex};
                 return m_acceptingAttachments.load() && attachmentGeneration == m_attachmentGeneration.load();
             };
-            const auto commitIfAttachmentCurrent = [this, attachmentGeneration](const std::function<void()> &commit)
-            {
-                std::unique_lock lock{m_mutex};
-                if (m_acceptingAttachments.load() && attachmentGeneration == m_attachmentGeneration.load())
-                {
-                    commit();
-                }
-            };
             if ((!client) ||
                 (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
                                        PullModePlaybackDelegate::shared_from_this(), attachmentIsCurrent, true)))
@@ -111,83 +103,132 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::optional<bool> appliedMute;
                 std::optional<std::string> appliedTextTrackIdentifier;
                 std::optional<int64_t> appliedOffset;
-                while (true)
+                while (!attachmentCompleted)
                 {
-                    std::optional<bool> queuedMute;
-                    std::optional<std::string> queuedTextTrackIdentifier;
-                    std::optional<int64_t> queuedOffset;
+                    while (true)
                     {
-                        std::unique_lock lock{m_mutex};
-                        if (!m_acceptingAttachments.load() || attachmentGeneration != m_attachmentGeneration.load())
+                        std::optional<bool> queuedMute;
+                        std::optional<std::string> queuedTextTrackIdentifier;
+                        std::optional<int64_t> queuedOffset;
                         {
-                            GST_DEBUG_OBJECT(m_sink, "Subtitle attachment invalidated by state transition");
-                            break;
-                        }
-                        if (m_isMuteQueued.load())
-                        {
-                            const bool muteValue{m_isMuted.load()};
-                            if (!appliedMute || *appliedMute != muteValue)
+                            std::unique_lock lock{m_mutex};
+                            if (!m_acceptingAttachments.load() || attachmentGeneration != m_attachmentGeneration.load())
                             {
-                                queuedMute = muteValue;
+                                GST_DEBUG_OBJECT(m_sink, "Subtitle attachment invalidated by state transition");
+                                break;
                             }
-                        }
-                        if (m_isTextTrackIdentifierQueued)
-                        {
-                            if (!appliedTextTrackIdentifier || *appliedTextTrackIdentifier != m_textTrackIdentifier)
-                            {
-                                queuedTextTrackIdentifier = m_textTrackIdentifier;
-                            }
-                        }
-                        if (m_queuedOffset && (!appliedOffset || *appliedOffset != *m_queuedOffset))
-                        {
-                            queuedOffset = m_queuedOffset;
-                        }
-
-                        const bool muteApplied{!m_isMuteQueued.load() ||
-                                               (appliedMute && *appliedMute == m_isMuted.load())};
-                        const bool textTrackIdentifierApplied{
-                            !m_isTextTrackIdentifierQueued ||
-                            (appliedTextTrackIdentifier && *appliedTextTrackIdentifier == m_textTrackIdentifier)};
-                        const bool offsetApplied{!m_queuedOffset || (appliedOffset && *appliedOffset == *m_queuedOffset)};
-                        if (muteApplied && textTrackIdentifierApplied && offsetApplied)
-                        {
                             if (m_isMuteQueued.load())
                             {
-                                m_isMuteQueued.store(false);
+                                const bool muteValue{m_isMuted.load()};
+                                if (!appliedMute || *appliedMute != muteValue)
+                                {
+                                    queuedMute = muteValue;
+                                }
                             }
-                            m_isTextTrackIdentifierQueued = false;
-                            m_queuedOffset.reset();
-                            m_sourceAttached = true;
-                            attachmentCompleted = true;
-                            break;
+                            if (m_isTextTrackIdentifierQueued)
+                            {
+                                if (!appliedTextTrackIdentifier || *appliedTextTrackIdentifier != m_textTrackIdentifier)
+                                {
+                                    queuedTextTrackIdentifier = m_textTrackIdentifier;
+                                }
+                            }
+                            if (m_queuedOffset && (!appliedOffset || *appliedOffset != *m_queuedOffset))
+                            {
+                                queuedOffset = m_queuedOffset;
+                            }
+
+                            const bool muteApplied{!m_isMuteQueued.load() ||
+                                                   (appliedMute && *appliedMute == m_isMuted.load())};
+                            const bool textTrackIdentifierApplied{
+                                !m_isTextTrackIdentifierQueued ||
+                                (appliedTextTrackIdentifier && *appliedTextTrackIdentifier == m_textTrackIdentifier)};
+                            const bool offsetApplied{!m_queuedOffset ||
+                                                     (appliedOffset && *appliedOffset == *m_queuedOffset)};
+                            if (muteApplied && textTrackIdentifierApplied && offsetApplied)
+                            {
+                                break;
+                            }
                         }
-                    }
 
-                    if (queuedMute)
-                    {
-                        client->setMute(*queuedMute, m_sourceId);
-                        appliedMute = queuedMute;
-                    }
-                    if (queuedTextTrackIdentifier)
-                    {
-                        client->setTextTrackIdentifier(*queuedTextTrackIdentifier);
-                        appliedTextTrackIdentifier = queuedTextTrackIdentifier;
-                    }
-                    if (queuedOffset)
-                    {
-                        GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
-                                         GST_TIME_ARGS(queuedOffset.value()));
-                        client->setSubtitleOffset(m_sourceId, queuedOffset.value());
-                        appliedOffset = queuedOffset;
-                    }
-
-                    {
-                        std::unique_lock lock{m_mutex};
-                        if (!m_acceptingAttachments.load() || attachmentGeneration != m_attachmentGeneration.load())
+                        if (queuedMute)
                         {
-                            GST_DEBUG_OBJECT(m_sink, "Subtitle attachment invalidated by state transition");
-                            break;
+                            client->setMute(*queuedMute, m_sourceId);
+                            appliedMute = queuedMute;
                         }
+                        if (queuedTextTrackIdentifier)
+                        {
+                            client->setTextTrackIdentifier(*queuedTextTrackIdentifier);
+                            appliedTextTrackIdentifier = std::move(queuedTextTrackIdentifier);
+                        }
+                        if (queuedOffset)
+                        {
+                            GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
+                                             GST_TIME_ARGS(queuedOffset.value()));
+                            client->setSubtitleOffset(m_sourceId, queuedOffset.value());
+                            appliedOffset = queuedOffset;
+                        }
+
+                        {
+                            std::unique_lock lock{m_mutex};
+                            if (!m_acceptingAttachments.load() || attachmentGeneration != m_attachmentGeneration.load())
+                            {
+                                GST_DEBUG_OBJECT(m_sink, "Subtitle attachment invalidated by state transition");
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!attachmentIsCurrent())
+                    {
+                        break;
+                    }
+
+                    const std::optional<bool> completionResult =
+                        client->completeSourceAttachment(attachedSourceId,
+                                                         [this, attachmentGeneration, &appliedMute,
+                                                          &appliedTextTrackIdentifier,
+                                                          &appliedOffset](const std::function<void()> &commit)
+                                                         {
+                                                             std::unique_lock lock{m_mutex};
+                                                             if (!m_acceptingAttachments.load() ||
+                                                                 attachmentGeneration != m_attachmentGeneration.load())
+                                                             {
+                                                                 return false;
+                                                             }
+
+                                                             const bool muteApplied{
+                                                                 !m_isMuteQueued.load() ||
+                                                                 (appliedMute && *appliedMute == m_isMuted.load())};
+                                                             const bool textTrackIdentifierApplied{
+                                                                 !m_isTextTrackIdentifierQueued ||
+                                                                 (appliedTextTrackIdentifier &&
+                                                                  *appliedTextTrackIdentifier == m_textTrackIdentifier)};
+                                                             const bool offsetApplied{
+                                                                 !m_queuedOffset ||
+                                                                 (appliedOffset && *appliedOffset == *m_queuedOffset)};
+                                                             if (!muteApplied || !textTrackIdentifierApplied ||
+                                                                 !offsetApplied)
+                                                             {
+                                                                 return false;
+                                                             }
+
+                                                             m_isMuteQueued.store(false);
+                                                             m_isTextTrackIdentifierQueued = false;
+                                                             m_queuedOffset.reset();
+                                                             m_sourceAttached = true;
+                                                             commit();
+                                                             return true;
+                                                         });
+
+                    if (!completionResult)
+                    {
+                        break;
+                    }
+                    attachmentCompleted = completionResult.value();
+
+                    if (!attachmentCompleted && !attachmentIsCurrent())
+                    {
+                        break;
                     }
                 }
 
@@ -196,8 +237,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     client->removeSource(attachedSourceId);
                     break;
                 }
-
-                client->completeSourceAttachment(attachedSourceId, commitIfAttachmentCurrent);
 
                 // check if READY -> PAUSED was requested before source was attached
                 if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
@@ -331,18 +370,20 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             break;
         }
 
-        std::unique_lock lock{m_mutex};
-        m_textTrackIdentifier = std::string(textTrackIdentifier);
-        if (!client || !m_sourceAttached)
+        const std::string textTrackIdentifierCopy{textTrackIdentifier};
+        std::unique_lock sinkLock{m_sinkMutex};
         {
-            GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
-            m_isTextTrackIdentifierQueued = true;
-        }
-        else
-        {
-            client->setTextTrackIdentifier(m_textTrackIdentifier);
+            std::unique_lock lock{m_mutex};
+            m_textTrackIdentifier = textTrackIdentifierCopy;
+            if (!client || !m_sourceAttached)
+            {
+                GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
+                m_isTextTrackIdentifierQueued = true;
+                break;
+            }
         }
 
+        client->setTextTrackIdentifier(textTrackIdentifierCopy);
         break;
     }
     case Property::WindowId:

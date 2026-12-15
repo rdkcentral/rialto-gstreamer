@@ -886,22 +886,27 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
     return result;
 }
 
-void GStreamerMSEMediaPlayerClient::completeSourceAttachment(
-    int32_t sourceId, const std::function<void(const std::function<void()> &)> &commitIfAttachmentCurrent)
+std::optional<bool> GStreamerMSEMediaPlayerClient::completeSourceAttachment(
+    int32_t sourceId, const std::function<bool(const std::function<void()> &)> &commitIfAttachmentCurrent)
 {
-    m_backendQueue->callInEventLoop(
-        [this, sourceId, &commitIfAttachmentCurrent]()
-        {
-            if (m_pendingSourceAttachments.find(sourceId) != m_pendingSourceAttachments.end())
+    std::optional<bool> completed;
+    if (!m_backendQueue->callInEventLoop(
+            [this, sourceId, &commitIfAttachmentCurrent, &completed]()
             {
-                commitIfAttachmentCurrent(
-                    [this, sourceId]()
-                    {
-                        m_pendingSourceAttachments.erase(sourceId);
-                        sendAllSourcesAttachedIfPossibleInternal();
-                    });
-            }
-        });
+                if (m_pendingSourceAttachments.find(sourceId) != m_pendingSourceAttachments.end())
+                {
+                    completed = commitIfAttachmentCurrent(
+                        [this, sourceId]()
+                        {
+                            m_pendingSourceAttachments.erase(sourceId);
+                            sendAllSourcesAttachedIfPossibleInternal();
+                        });
+                }
+            }))
+    {
+        return std::nullopt;
+    }
+    return completed;
 }
 
 void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossible()

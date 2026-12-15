@@ -478,11 +478,22 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
 
-    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier(kTextTrackIdentifier)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
+        .Times(2)
+        .WillRepeatedly(DoAll(SetArgReferee<0>(kTextTrackIdentifier), Return(true)));
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier(kTextTrackIdentifier))
+        .WillOnce(Invoke(
+            [&]()
+            {
+                GValue nestedValue = G_VALUE_INIT;
+                g_value_init(&nestedValue, G_TYPE_STRING);
+                sink->priv->m_delegate->getProperty(IPlaybackDelegate::Property::TextTrackIdentifier, &nestedValue);
+                EXPECT_EQ(kTextTrackIdentifier, std::string{g_value_get_string(&nestedValue)});
+                g_value_unset(&nestedValue);
+                return true;
+            }));
     g_object_set(sink, "text-track-identifier", kTextTrackIdentifier.c_str(), nullptr);
 
-    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
-        .WillOnce(DoAll(SetArgReferee<0>(kTextTrackIdentifier), Return(true)));
     gchar *textTrackId{nullptr};
     g_object_get(sink, "text-track-identifier", &textTrackId, nullptr);
     EXPECT_EQ(kTextTrackIdentifier, std::string{textTrackId});
