@@ -90,6 +90,14 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::unique_lock lock{m_mutex};
                 return m_acceptingAttachments.load() && attachmentGeneration == m_attachmentGeneration.load();
             };
+            const auto commitIfAttachmentCurrent = [this, attachmentGeneration](const std::function<void()> &commit)
+            {
+                std::unique_lock lock{m_mutex};
+                if (m_acceptingAttachments.load() && attachmentGeneration == m_attachmentGeneration.load())
+                {
+                    commit();
+                }
+            };
             if ((!client) ||
                 (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
                                        PullModePlaybackDelegate::shared_from_this(), attachmentIsCurrent, true)))
@@ -189,7 +197,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     break;
                 }
 
-                client->completeSourceAttachment(attachedSourceId);
+                client->completeSourceAttachment(attachedSourceId, commitIfAttachmentCurrent);
 
                 // check if READY -> PAUSED was requested before source was attached
                 if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)

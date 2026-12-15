@@ -345,7 +345,8 @@ public:
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
                       const std::function<bool()> &attachmentIsCurrent = {}, bool deferAllSourcesAttached = false);
-    void completeSourceAttachment(int32_t sourceId);
+    void completeSourceAttachment(int32_t sourceId,
+                                  const std::function<void(const std::function<void()> &)> &commitIfAttachmentCurrent);
     void removeSource(int32_t sourceId);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);

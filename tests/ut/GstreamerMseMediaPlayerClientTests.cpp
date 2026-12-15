@@ -410,6 +410,43 @@ protected:
     RialtoMSEBaseSink *m_videoSink{nullptr};
 };
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPublishDeferredSourceOnlyAfterGenerationCommit)
+{
+    constexpr int32_t kSourceId{1};
+    m_audioSink = createSinkWithMockedDelegate();
+    bufferPullerWillBeCreated();
+
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 0, 1);
+
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    mediaSource->setId(kSourceId);
+    StrictMock<MediaSourceMock> &mediaSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*mediaSource)};
+    EXPECT_CALL(mediaSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+    expectCallInEventLoop();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(true));
+    EXPECT_CALL(*m_delegateMock, setSourceId(kSourceId));
+    ASSERT_TRUE(m_sut->attachSource(mediaSource, m_audioSink, m_delegateMock, []() { return true; }, true));
+
+    bool generationCommitAllowed{false};
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached())
+        .WillOnce(Invoke(
+            [&]()
+            {
+                EXPECT_TRUE(generationCommitAllowed);
+                return true;
+            }));
+    expectCallInEventLoop();
+    m_sut->completeSourceAttachment(kSourceId, [](const std::function<void()> &) {});
+
+    generationCommitAllowed = true;
+    expectCallInEventLoop();
+    m_sut->completeSourceAttachment(kSourceId, [](const std::function<void()> &commit) { commit(); });
+
+    gst_object_unref(m_audioSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDestroyBackend)
 {
     expectCallInEventLoop();
