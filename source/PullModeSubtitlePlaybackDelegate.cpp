@@ -347,7 +347,7 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
     {
     case Property::Mute:
     {
-        const bool muteValue{g_value_get_boolean(value) != FALSE};
+        bool muteValue{g_value_get_boolean(value) != FALSE};
         {
             std::lock_guard lock{m_mutex};
             m_isMuted = muteValue;
@@ -358,7 +358,18 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             }
         }
 
-        client->setMute(muteValue, m_sourceId);
+        while (true)
+        {
+            client->setMute(muteValue, m_sourceId);
+
+            std::unique_lock lock{m_mutex};
+            const bool latestMute{m_isMuted.load()};
+            if (muteValue == latestMute)
+            {
+                break;
+            }
+            muteValue = latestMute;
+        }
         break;
     }
     case Property::TextTrackIdentifier:

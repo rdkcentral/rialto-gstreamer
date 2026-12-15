@@ -379,7 +379,8 @@ public:
     bool setStreamSyncMode(int32_t sourceId, int32_t streamSyncMode);
     bool getStreamSyncMode(int32_t &streamSyncMode);
     ClientState getClientState();
-    void handleStreamCollection(int32_t audioStreams, int32_t videoStreams, int32_t subtitleStreams);
+    void handleStreamCollection(int32_t audioStreams, int32_t videoStreams, int32_t subtitleStreams,
+                                bool isFallback = false);
     void setBufferingLimit(uint32_t limitBufferingMs);
     uint32_t getBufferingLimit();
     void setUseBuffering(bool useBuffering);
@@ -412,6 +413,7 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
+    bool m_hasAuthoritativeStreamCollection{false};
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

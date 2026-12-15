@@ -454,6 +454,59 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMuteProperty)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldApplyLatestMuteAfterReentrantUpdate)
+{
+    constexpr bool kLatestMute{false};
+    bool backendMute{false};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, kMute))
+        .WillOnce(Invoke(
+            [&]()
+            {
+                GValue nestedUpdate = G_VALUE_INIT;
+                g_value_init(&nestedUpdate, G_TYPE_BOOLEAN);
+                g_value_set_boolean(&nestedUpdate, kLatestMute);
+                sink->priv->m_delegate->setProperty(IPlaybackDelegate::Property::Mute, &nestedUpdate);
+                g_value_unset(&nestedUpdate);
+                backendMute = kMute;
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, kLatestMute))
+        .Times(2)
+        .WillRepeatedly(Invoke(
+            [&](int32_t, bool mute)
+            {
+                backendMute = mute;
+                return true;
+            }));
+
+    g_object_set(sink, "mute", kMute, nullptr);
+
+    EXPECT_CALL(m_mediaPipelineMock, getMute(kSourceId, _))
+        .WillOnce(Invoke(
+            [&](int32_t, bool &mute)
+            {
+                mute = backendMute;
+                return true;
+            }));
+    gboolean mute{TRUE};
+    g_object_get(sink, "mute", &mute, nullptr);
+    EXPECT_EQ(kLatestMute, mute);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMutePropertyWithoutSourceAttached)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();

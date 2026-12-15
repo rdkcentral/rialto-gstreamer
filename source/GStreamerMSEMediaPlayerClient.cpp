@@ -1258,17 +1258,36 @@ ClientState GStreamerMSEMediaPlayerClient::getClientState()
 }
 
 void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams, int32_t videoStreams,
-                                                           int32_t subtitleStreams)
+                                                           int32_t subtitleStreams, bool isFallback)
 {
     m_backendQueue->callInEventLoop(
         [&]()
         {
-            if (m_audioStreams == UNKNOWN_STREAMS_NUMBER)
-                m_audioStreams = audioStreams;
-            if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
-                m_videoStreams = videoStreams;
-            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER || (m_subtitleStreams == 0 && subtitleStreams > 0))
-                m_subtitleStreams = subtitleStreams;
+            if (!isFallback)
+            {
+                if (!m_hasAuthoritativeStreamCollection)
+                {
+                    m_audioStreams = audioStreams;
+                    m_videoStreams = videoStreams;
+                    m_subtitleStreams = subtitleStreams;
+                    m_hasAuthoritativeStreamCollection = true;
+                }
+            }
+            else if (!m_hasAuthoritativeStreamCollection)
+            {
+                if (m_audioStreams == UNKNOWN_STREAMS_NUMBER)
+                {
+                    m_audioStreams = audioStreams;
+                }
+                if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
+                {
+                    m_videoStreams = videoStreams;
+                }
+                if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER || (m_subtitleStreams == 0 && subtitleStreams > 0))
+                {
+                    m_subtitleStreams = subtitleStreams;
+                }
+            }
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);
