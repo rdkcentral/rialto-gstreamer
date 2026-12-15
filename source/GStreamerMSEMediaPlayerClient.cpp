@@ -802,7 +802,8 @@ void GStreamerMSEMediaPlayerClient::processAudioGap(int64_t position, uint32_t d
 
 bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                                                  RialtoMSEBaseSink *rialtoSink,
-                                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
+                                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate,
+                                                 const std::function<bool()> &attachmentIsCurrent)
 {
     if (source->getType() != firebolt::rialto::MediaSourceType::AUDIO &&
         source->getType() != firebolt::rialto::MediaSourceType::VIDEO &&
@@ -816,10 +817,25 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            if (attachmentIsCurrent && !attachmentIsCurrent())
+            {
+                return;
+            }
+
             result = m_clientBackend->attachSource(source);
 
             if (result)
             {
+                if (attachmentIsCurrent && !attachmentIsCurrent())
+                {
+                    if (!m_clientBackend->removeSource(source->getId()))
+                    {
+                        GST_WARNING("Failed to roll back cancelled source attachment %d", source->getId());
+                    }
+                    result = false;
+                    return;
+                }
+
                 std::shared_ptr<BufferParser> bufferParser;
                 if (source->getType() == firebolt::rialto::MediaSourceType::AUDIO)
                 {
@@ -846,6 +862,13 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     delegate->setSourceId(source->getId());
                     m_flushAndDataSynchronizer.addSource(source->getId());
                     bufferPuller->start();
+                }
+
+                if (attachmentIsCurrent && !attachmentIsCurrent())
+                {
+                    removeSource(source->getId());
+                    result = false;
+                    return;
                 }
             }
 

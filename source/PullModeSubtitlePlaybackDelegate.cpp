@@ -85,8 +85,13 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         if (subtitleSource)
         {
             std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            const auto attachmentIsCurrent = [this, attachmentGeneration]()
+            {
+                std::unique_lock lock{m_mutex};
+                return m_acceptingAttachments.load() && attachmentGeneration == m_attachmentGeneration.load();
+            };
             if ((!client) || (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
-                                                    PullModePlaybackDelegate::shared_from_this())))
+                                                    PullModePlaybackDelegate::shared_from_this(), attachmentIsCurrent)))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
             }
