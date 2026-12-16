@@ -502,7 +502,7 @@ Hardware-level operations are handled by the Rialto server. The Rialto Client AP
 | `web-audio`           | GObject property (bool)             | false              | Audio sink. Enable web-audio mode; must be set before NULL→READY. When set, the sink uses `PushModeAudioPlaybackDelegate` instead of `PullModeAudioPlaybackDelegate`.
 | `async`               | GObject property (bool)             | false              | Audio and subtitle sinks. Asynchronous mode.
 | `gap`                 | GObject property (GstStructure, write-only) | —          | Audio sink. Signals an audio gap/discontinuity via `processAudioGap()`.
-| `audio-fade`          | GObject property (string, write-only) | `"100,0,L"`      | Audio sink. Start audio fade: `vol[0-100],duration ms,easetype`.
+| `audio-fade`          | GObject property (string, write-only) | `"100,0,L"`      | Audio sink. Start audio fade: `vol[0-100],duration ms,easetype`. A duration of 0 applies the volume instantly as a fade.
 | `fade-volume`         | GObject property (uint, read-only)  | 0                  | Audio sink. Current fade volume (0-100).
 | `sync` / `sync-off`   | GObject property (bool)             | false              | Audio sink. Clock sync / free-running audio. Installed only when reported by `IMediaPipelineCapabilities::getSupportedProperties(AUDIO)`. `sync-off` must be set before PLAYING.
 | `stream-sync-mode`    | GObject property (int)              | 0                  | Audio sink. Stream sync mode (0 = no frame sync, 1 = next frame sync after decode). Capability-gated like `sync`/`sync-off`.
