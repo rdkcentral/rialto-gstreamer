@@ -45,9 +45,9 @@ struct _RialtoMSEBaseSinkPrivate
     _RialtoMSEBaseSinkPrivate() = default;
     ~_RialtoMSEBaseSinkPrivate()
     {
-        for (auto &[type, value] : m_queuedProperties)
+        for (auto &property : m_queuedProperties)
         {
-            g_value_unset(&value);
+            g_value_unset(&property.second);
         }
         m_queuedProperties.clear();
     }
