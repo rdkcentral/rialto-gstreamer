@@ -142,7 +142,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 // check if READY -> PAUSED was requested before source was attached
                 if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED || GST_STATE(m_sink) == GST_STATE_PAUSED)
                 {
-                    client->pause(m_sourceId);
+                    client->pause(m_sourceId, GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED);
                 }
             }
         }

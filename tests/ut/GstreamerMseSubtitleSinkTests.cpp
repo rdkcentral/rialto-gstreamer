@@ -148,6 +148,29 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedStateWhenSourceAttachm
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryFailedSubtitleWhileAlreadyPaused)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    allSourcesWillBeAttached();
+    GstCaps *caps = createDefaultCaps();
+    setCaps(sink, caps);
+
+    const int32_t sourceId = subtitleSourceWillBeAttached(createDefaultMediaSource());
+    setCaps(sink, caps);
+    GstState currentState = GST_STATE_VOID_PENDING;
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
+
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldRecoverFailedSubtitleAfterReadyCycle)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
