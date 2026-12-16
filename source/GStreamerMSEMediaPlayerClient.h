@@ -332,7 +332,7 @@ public:
                const std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSegment> &mediaSegment);
 
     bool createBackend();
-    StateChangeResult play(int32_t sourceId);
+    StateChangeResult play(int32_t sourceId, bool notifySink = true);
     StateChangeResult pause(int32_t sourceId, bool notifySink = true);
     void stop();
     void setPlaybackRate(double rate);

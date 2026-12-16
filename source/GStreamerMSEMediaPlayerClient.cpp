@@ -545,7 +545,7 @@ bool GStreamerMSEMediaPlayerClient::createBackend()
     return result;
 }
 
-StateChangeResult GStreamerMSEMediaPlayerClient::play(int32_t sourceId)
+StateChangeResult GStreamerMSEMediaPlayerClient::play(int32_t sourceId, bool notifySink)
 {
     StateChangeResult result = StateChangeResult::NOT_ATTACHED;
     m_backendQueue->callInEventLoop(
@@ -607,7 +607,8 @@ StateChangeResult GStreamerMSEMediaPlayerClient::play(int32_t sourceId)
             }
 
             result = StateChangeResult::SUCCESS_ASYNC;
-            sourceIt->second.m_delegate->postAsyncStart();
+            if (notifySink)
+                sourceIt->second.m_delegate->postAsyncStart();
         });
 
     return result;

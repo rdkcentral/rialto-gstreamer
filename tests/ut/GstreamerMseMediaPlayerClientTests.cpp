@@ -3073,6 +3073,22 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRetainSharedAttachedIdentityUnt
     }
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRegisterPlayReadinessWithoutReopeningSinkTransition)
+{
+    attachAudioVideo();
+    allSourcesWantToPause();
+    serverTransitionedToPaused();
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(m_audioSourceId, false));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(Return(true));
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(m_videoSourceId, false));
+    EXPECT_EQ(m_sut->getClientState(), ClientState::AWAITING_PLAYING);
+    for (RialtoMSEBaseSink *sink : {m_audioSink, m_videoSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRegisterPauseReadinessWithoutReopeningSinkTransition)
 {
     attachAudioVideo();
