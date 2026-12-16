@@ -1112,7 +1112,7 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                     const bool sourceWaitingToPlay =
                         std::any_of(m_attachedSources.begin(), m_attachedSources.end(), [](const auto &source)
                                     { return source.second.m_state == ClientState::AWAITING_PLAYING; });
-                    if (sourceWaitingToPlay &&
+                    if (m_clientState == ClientState::PAUSED && sourceWaitingToPlay &&
                         checkIfAllAttachedSourcesInStates({ClientState::PAUSED, ClientState::AWAITING_PLAYING}))
                     {
                         bool async{true};
