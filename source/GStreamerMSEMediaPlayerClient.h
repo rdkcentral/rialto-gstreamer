@@ -416,6 +416,8 @@ private:
     std::unordered_set<std::string> m_failedSubtitleStreamIds;
     std::unordered_map<const RialtoMSEBaseSink *, std::string> m_attachedSubtitleSinkStreamIds;
     std::unordered_set<std::string> m_attachedSubtitleStreamIds;
+    std::unordered_set<const RialtoMSEBaseSink *> m_attachedSubtitleSinksWithoutStreamId;
+    bool m_hadSuccessfulSubtitleAttachment = false;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

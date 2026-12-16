@@ -850,11 +850,8 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     removeFailedSubtitleSink(rialtoSink);
                     if (streamId)
                     {
-                        if (m_attachedSubtitleStreamIds.find(*streamId) == m_attachedSubtitleStreamIds.end())
-                        {
-                            m_failedSubtitleSinkStreamIds[rialtoSink] = *streamId;
-                            m_failedSubtitleStreamIds.insert(*streamId);
-                        }
+                        m_failedSubtitleSinkStreamIds[rialtoSink] = *streamId;
+                        m_failedSubtitleStreamIds.insert(*streamId);
                     }
                     else
                     {
@@ -863,9 +860,11 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                 }
                 else
                 {
+                    m_hadSuccessfulSubtitleAttachment = true;
                     removeFailedSubtitleSink(rialtoSink);
                     if (streamId)
                     {
+                        m_attachedSubtitleSinksWithoutStreamId.erase(rialtoSink);
                         m_attachedSubtitleSinkStreamIds[rialtoSink] = *streamId;
                         m_attachedSubtitleStreamIds.insert(*streamId);
                         if (m_subtitleStreams == 1)
@@ -882,9 +881,12 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                             m_failedSubtitleStreamIds.erase(*streamId);
                         }
                     }
-                    else if (m_subtitleStreams == 1)
+                    else
                     {
-                        clearFailedSubtitleSinks();
+                        m_attachedSubtitleSinkStreamIds.erase(rialtoSink);
+                        m_attachedSubtitleSinksWithoutStreamId.insert(rialtoSink);
+                        if (m_subtitleStreams == 1)
+                            clearFailedSubtitleSinks();
                     }
                 }
             }
@@ -984,6 +986,8 @@ void GStreamerMSEMediaPlayerClient::removeFailedSubtitleSink(const RialtoMSEBase
 
 void GStreamerMSEMediaPlayerClient::removeAttachedSubtitleSink(const RialtoMSEBaseSink *sink)
 {
+    m_attachedSubtitleSinksWithoutStreamId.erase(sink);
+
     const auto sinkIt = m_attachedSubtitleSinkStreamIds.find(sink);
     if (sinkIt == m_attachedSubtitleSinkStreamIds.end())
         return;
@@ -1010,6 +1014,12 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoM
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            if (!sink)
+            {
+                const auto sourceIt = m_attachedSources.find(sourceId);
+                if (sourceIt != m_attachedSources.end())
+                    sink = sourceIt->second.m_rialtoSink;
+            }
             if (sink)
             {
                 removeFailedSubtitleSink(sink);
@@ -1332,6 +1342,10 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
             if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
                 m_subtitleStreams = subtitleStreams;
 
+            if (m_subtitleStreams == 1 && (m_hadSuccessfulSubtitleAttachment || !m_attachedSubtitleStreamIds.empty() ||
+                                           !m_attachedSubtitleSinksWithoutStreamId.empty()))
+                clearFailedSubtitleSinks();
+
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);
         });
@@ -1415,9 +1429,12 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
         else if (source.second.getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
         {
-            attachedSubtitleSources++;
+            // Known subtitle stream ids and unknown-id sinks are counted separately below.
         }
     }
+
+    attachedSubtitleSources = static_cast<int32_t>(m_attachedSubtitleStreamIds.size()) +
+                              static_cast<int32_t>(m_attachedSubtitleSinksWithoutStreamId.size());
 
     // A failed subtitle sink must not block startup; audio and video stay strictly required.
     int32_t knownFailedSubtitleCount = 0;
