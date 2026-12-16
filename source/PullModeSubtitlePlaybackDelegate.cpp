@@ -146,7 +146,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 }
                 else if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED || GST_STATE(m_sink) == GST_STATE_PAUSED)
                 {
-                    client->pause(m_sourceId, GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED);
+                    const StateChangeResult result =
+                        client->pause(m_sourceId, GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED);
+                    if (result == StateChangeResult::SUCCESS_SYNC)
+                        completeAsyncStateChange();
                 }
             }
         }
