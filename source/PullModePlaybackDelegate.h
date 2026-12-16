@@ -93,6 +93,7 @@ private:
     void popSampleUnlocked();
 
 protected:
+    void completeAsyncStateChange(GstState targetState);
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
@@ -114,6 +115,7 @@ protected:
     MediaPlayerManager m_mediaPlayerManager{};
     std::unique_ptr<firebolt::rialto::client::ControlBackendInterface> m_rialtoControlClient{};
     std::atomic<bool> m_sourceAttached{false};
+    std::atomic<bool> m_sourceAttachFailed{false};
     bool m_isSinglePathStream{false};
     int32_t m_numOfStreams{1};
     std::atomic<bool> m_hasDrm{true};

@@ -875,7 +875,12 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                         }
                         else
                         {
-                            // Keep failures for other streams and retries while this stream is attached.
+                            for (auto it = m_failedSubtitleSinkStreamIds.begin();
+                                 it != m_failedSubtitleSinkStreamIds.end();)
+                            {
+                                it = (it->second == *streamId) ? m_failedSubtitleSinkStreamIds.erase(it) : std::next(it);
+                            }
+                            m_failedSubtitleStreamIds.erase(*streamId);
                         }
                     }
                     else

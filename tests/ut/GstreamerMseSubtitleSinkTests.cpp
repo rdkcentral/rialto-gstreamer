@@ -94,6 +94,31 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotAttachSourceWhenPipelineIsBelowPa
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedStateWhenSourceAttachmentFails)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillRepeatedly(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, stop()).WillRepeatedly(Return(true));
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    GstState currentState{GST_STATE_VOID_PENDING};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, &pendingState, 0));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithTtml)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();

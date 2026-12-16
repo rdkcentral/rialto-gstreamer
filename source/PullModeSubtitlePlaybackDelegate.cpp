@@ -83,10 +83,14 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             if ((!client) || (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
                                                     PullModePlaybackDelegate::shared_from_this(), streamId)))
             {
+                m_sourceAttachFailed = true;
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
+                    completeAsyncStateChange(GST_STATE_PAUSED);
             }
             else
             {
+                m_sourceAttachFailed = false;
                 m_sourceAttached = true;
                 if (m_isMuteQueued)
                 {

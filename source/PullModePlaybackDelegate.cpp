@@ -226,6 +226,12 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
 
         client->setStopping(false);
 
+        if (m_sourceAttachFailed)
+        {
+            status = GST_STATE_CHANGE_SUCCESS;
+            break;
+        }
+
         m_isSinkFlushOngoing = false;
 
         StateChangeResult result = client->pause(m_sourceId);
@@ -243,6 +249,11 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
     }
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
     {
+        if (m_sourceAttachFailed)
+        {
+            status = GST_STATE_CHANGE_SUCCESS;
+            break;
+        }
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -264,6 +275,11 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
     }
     case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
     {
+        if (m_sourceAttachFailed)
+        {
+            status = GST_STATE_CHANGE_SUCCESS;
+            break;
+        }
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -298,7 +314,8 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
+        if (!m_sourceAttachFailed)
+            client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
@@ -339,6 +356,25 @@ void PullModePlaybackDelegate::postAsyncStart()
 {
     m_isStateCommitNeeded = true;
     gst_element_post_message(GST_ELEMENT_CAST(m_sink), gst_message_new_async_start(GST_OBJECT(m_sink)));
+}
+
+void PullModePlaybackDelegate::completeAsyncStateChange(GstState targetState)
+{
+    if (!m_isStateCommitNeeded)
+        return;
+
+    GstState current = GST_STATE(m_sink);
+    GstState next = targetState;
+    GstState pending = GST_STATE_PENDING(m_sink);
+    GstState postNext = next == pending ? GST_STATE_VOID_PENDING : pending;
+
+    GST_STATE(m_sink) = next;
+    GST_STATE_NEXT(m_sink) = postNext;
+    GST_STATE_PENDING(m_sink) = GST_STATE_VOID_PENDING;
+    GST_STATE_RETURN(m_sink) = GST_STATE_CHANGE_SUCCESS;
+
+    gst_element_post_message(m_sink, gst_message_new_state_changed(GST_OBJECT_CAST(m_sink), current, next, pending));
+    postAsyncDone();
 }
 
 void PullModePlaybackDelegate::postAsyncDone()
