@@ -118,10 +118,18 @@ public:
     }
 
     bool getFrameCounters(int32_t sourceId, uint64_t &renderedFrames, uint64_t &droppedFrames,
-                          uint64_t &corruptedFrames, uint64_t &timestamp) override
+                          uint64_t &corruptedFrames) override
     {
-        return m_mediaPlayerBackend->getFrameCounters(sourceId, renderedFrames, droppedFrames, corruptedFrames,
-                                                      timestamp);
+        firebolt::rialto::VideoFrameCounters counters{};
+        if (!m_mediaPlayerBackend->getFrameCounters(sourceId, counters))
+        {
+            return false;
+        }
+
+        renderedFrames = counters.renderedFrames;
+        droppedFrames = counters.droppedFrames;
+        corruptedFrames = counters.corruptedFrames;
+        return true;
     }
 
     bool renderFrame() override { return m_mediaPlayerBackend->renderFrame(); }
