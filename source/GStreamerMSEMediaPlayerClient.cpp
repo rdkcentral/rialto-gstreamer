@@ -849,8 +849,11 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     removeFailedSubtitleSink(rialtoSink);
                     if (streamId)
                     {
-                        m_failedSubtitleSinkStreamIds[rialtoSink] = *streamId;
-                        m_failedSubtitleStreamIds.insert(*streamId);
+                        if (m_attachedSubtitleStreamIds.find(*streamId) == m_attachedSubtitleStreamIds.end())
+                        {
+                            m_failedSubtitleSinkStreamIds[rialtoSink] = *streamId;
+                            m_failedSubtitleStreamIds.insert(*streamId);
+                        }
                     }
                     else
                     {
@@ -862,16 +865,25 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     removeFailedSubtitleSink(rialtoSink);
                     if (streamId)
                     {
-                        for (auto it = m_failedSubtitleSinkStreamIds.begin(); it != m_failedSubtitleSinkStreamIds.end();)
+                        m_attachedSubtitleSinkStreamIds[rialtoSink] = *streamId;
+                        m_attachedSubtitleStreamIds.insert(*streamId);
+                        if (m_subtitleStreams == 1)
                         {
-                            it = (it->second == *streamId) ? m_failedSubtitleSinkStreamIds.erase(it) : std::next(it);
+                            clearFailedSubtitleSinks();
                         }
-                        m_failedSubtitleStreamIds.erase(*streamId);
+                        else
+                        {
+                            for (auto it = m_failedSubtitleSinkStreamIds.begin();
+                                 it != m_failedSubtitleSinkStreamIds.end();)
+                            {
+                                it = (it->second == *streamId) ? m_failedSubtitleSinkStreamIds.erase(it) : std::next(it);
+                            }
+                            m_failedSubtitleStreamIds.erase(*streamId);
+                        }
                     }
                     else if (m_subtitleStreams == 1)
                     {
-                        // With one expected subtitle, an unknown-id success can reconcile the unresolved failure.
-                        m_failedSubtitleSinksWithoutStreamId.clear();
+                        clearFailedSubtitleSinks();
                     }
                 }
             }
@@ -969,13 +981,39 @@ void GStreamerMSEMediaPlayerClient::removeFailedSubtitleSink(const RialtoMSEBase
         m_failedSubtitleStreamIds.erase(streamId);
 }
 
+void GStreamerMSEMediaPlayerClient::removeAttachedSubtitleSink(const RialtoMSEBaseSink *sink)
+{
+    const auto sinkIt = m_attachedSubtitleSinkStreamIds.find(sink);
+    if (sinkIt == m_attachedSubtitleSinkStreamIds.end())
+        return;
+
+    const std::string streamId{sinkIt->second};
+    m_attachedSubtitleSinkStreamIds.erase(sinkIt);
+
+    const bool streamStillAttached = std::any_of(m_attachedSubtitleSinkStreamIds.begin(),
+                                                 m_attachedSubtitleSinkStreamIds.end(), [&streamId](const auto &attached)
+                                                 { return attached.second == streamId; });
+    if (!streamStillAttached)
+        m_attachedSubtitleStreamIds.erase(streamId);
+}
+
+void GStreamerMSEMediaPlayerClient::clearFailedSubtitleSinks()
+{
+    m_failedSubtitleSinkStreamIds.clear();
+    m_failedSubtitleSinksWithoutStreamId.clear();
+    m_failedSubtitleStreamIds.clear();
+}
+
 void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink)
 {
     m_backendQueue->callInEventLoop(
         [&]()
         {
             if (sink)
+            {
                 removeFailedSubtitleSink(sink);
+                removeAttachedSubtitleSink(sink);
+            }
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
                 sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
@@ -1381,7 +1419,13 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
     }
 
     // A failed subtitle sink must not block startup; audio and video stay strictly required.
-    const int32_t failedSubtitleCount = static_cast<int32_t>(m_failedSubtitleStreamIds.size()) +
+    int32_t knownFailedSubtitleCount = 0;
+    for (const std::string &streamId : m_failedSubtitleStreamIds)
+    {
+        if (m_attachedSubtitleStreamIds.find(streamId) == m_attachedSubtitleStreamIds.end())
+            knownFailedSubtitleCount++;
+    }
+    const int32_t failedSubtitleCount = knownFailedSubtitleCount +
                                         static_cast<int32_t>(m_failedSubtitleSinksWithoutStreamId.size());
     const bool subtitlesAccountedFor = m_subtitleStreams != UNKNOWN_STREAMS_NUMBER &&
                                        attachedSubtitleSources + failedSubtitleCount >= m_subtitleStreams;
