@@ -847,6 +847,7 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
 
                 if (!result)
                 {
+                    removeSupersededSubtitleSink(rialtoSink);
                     removeFailedSubtitleSink(rialtoSink);
                     if (streamId)
                     {
@@ -860,7 +861,8 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                 }
                 else
                 {
-                    m_hadSuccessfulSubtitleAttachment = true;
+                    if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER || m_subtitleStreams == 1)
+                        snapshotSupersededSubtitleFailures();
                     removeFailedSubtitleSink(rialtoSink);
                     if (streamId)
                     {
@@ -873,12 +875,7 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                         }
                         else
                         {
-                            for (auto it = m_failedSubtitleSinkStreamIds.begin();
-                                 it != m_failedSubtitleSinkStreamIds.end();)
-                            {
-                                it = (it->second == *streamId) ? m_failedSubtitleSinkStreamIds.erase(it) : std::next(it);
-                            }
-                            m_failedSubtitleStreamIds.erase(*streamId);
+                            // Keep failures for other streams and retries while this stream is attached.
                         }
                     }
                     else
@@ -1000,6 +997,54 @@ void GStreamerMSEMediaPlayerClient::removeAttachedSubtitleSink(const RialtoMSEBa
                                                  { return attached.second == streamId; });
     if (!streamStillAttached)
         m_attachedSubtitleStreamIds.erase(streamId);
+}
+
+void GStreamerMSEMediaPlayerClient::removeSupersededSubtitleSink(const RialtoMSEBaseSink *sink)
+{
+    m_supersededFailedSinksWithoutStreamId.erase(sink);
+
+    const auto sinkIt = m_supersededFailedSubtitleSinkStreamIds.find(sink);
+    if (sinkIt == m_supersededFailedSubtitleSinkStreamIds.end())
+        return;
+
+    const std::string streamId{sinkIt->second};
+    m_supersededFailedSubtitleSinkStreamIds.erase(sinkIt);
+
+    const bool streamStillSuperseded =
+        std::any_of(m_supersededFailedSubtitleSinkStreamIds.begin(), m_supersededFailedSubtitleSinkStreamIds.end(),
+                    [&streamId](const auto &failure) { return failure.second == streamId; });
+    if (!streamStillSuperseded)
+        m_supersededFailedSubtitleStreamIds.erase(streamId);
+}
+
+void GStreamerMSEMediaPlayerClient::snapshotSupersededSubtitleFailures()
+{
+    for (const auto &failure : m_failedSubtitleSinkStreamIds)
+    {
+        m_supersededFailedSubtitleSinkStreamIds[failure.first] = failure.second;
+        m_supersededFailedSubtitleStreamIds.insert(failure.second);
+    }
+    for (const RialtoMSEBaseSink *sink : m_failedSubtitleSinksWithoutStreamId)
+        m_supersededFailedSinksWithoutStreamId.insert(sink);
+}
+
+void GStreamerMSEMediaPlayerClient::reconcileSupersededSubtitleFailures()
+{
+    const std::unordered_map<const RialtoMSEBaseSink *, std::string> supersededKnown{
+        m_supersededFailedSubtitleSinkStreamIds};
+    for (const auto &failure : supersededKnown)
+    {
+        const auto current = m_failedSubtitleSinkStreamIds.find(failure.first);
+        if (current != m_failedSubtitleSinkStreamIds.end() && current->second == failure.second)
+            removeFailedSubtitleSink(failure.first);
+    }
+
+    for (const RialtoMSEBaseSink *sink : m_supersededFailedSinksWithoutStreamId)
+        m_failedSubtitleSinksWithoutStreamId.erase(sink);
+
+    m_supersededFailedSubtitleSinkStreamIds.clear();
+    m_supersededFailedSinksWithoutStreamId.clear();
+    m_supersededFailedSubtitleStreamIds.clear();
 }
 
 void GStreamerMSEMediaPlayerClient::clearFailedSubtitleSinks()
@@ -1342,9 +1387,8 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
             if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
                 m_subtitleStreams = subtitleStreams;
 
-            if (m_subtitleStreams == 1 && (m_hadSuccessfulSubtitleAttachment || !m_attachedSubtitleStreamIds.empty() ||
-                                           !m_attachedSubtitleSinksWithoutStreamId.empty()))
-                clearFailedSubtitleSinks();
+            if (m_subtitleStreams == 1)
+                reconcileSupersededSubtitleFailures();
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);

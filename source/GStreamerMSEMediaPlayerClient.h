@@ -388,6 +388,9 @@ private:
     bool areAllStreamsAttached();
     void removeFailedSubtitleSink(const RialtoMSEBaseSink *sink);
     void removeAttachedSubtitleSink(const RialtoMSEBaseSink *sink);
+    void removeSupersededSubtitleSink(const RialtoMSEBaseSink *sink);
+    void snapshotSupersededSubtitleFailures();
+    void reconcileSupersededSubtitleFailures();
     void clearFailedSubtitleSinks();
     void sendAllSourcesAttachedIfPossibleInternal();
     bool checkIfAllAttachedSourcesInStates(const std::vector<ClientState> &states);
@@ -417,7 +420,9 @@ private:
     std::unordered_map<const RialtoMSEBaseSink *, std::string> m_attachedSubtitleSinkStreamIds;
     std::unordered_set<std::string> m_attachedSubtitleStreamIds;
     std::unordered_set<const RialtoMSEBaseSink *> m_attachedSubtitleSinksWithoutStreamId;
-    bool m_hadSuccessfulSubtitleAttachment = false;
+    std::unordered_map<const RialtoMSEBaseSink *, std::string> m_supersededFailedSubtitleSinkStreamIds;
+    std::unordered_set<const RialtoMSEBaseSink *> m_supersededFailedSinksWithoutStreamId;
+    std::unordered_set<std::string> m_supersededFailedSubtitleStreamIds;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};
