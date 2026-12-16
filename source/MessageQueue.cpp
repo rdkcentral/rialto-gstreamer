@@ -18,6 +18,9 @@
 
 #include "MessageQueue.h"
 #include "GstreamerCatLog.h"
+
+#include <pthread.h>
+
 #define GST_CAT_DEFAULT rialtoGStreamerCat
 CallInEventLoopMessage::CallInEventLoopMessage(const std::function<void()> &func) : m_func(func), m_done{false} {}
 
@@ -61,7 +64,10 @@ std::unique_ptr<IMessageQueue> MessageQueueFactory::createMessageQueue() const
 
 namespace rialto
 {
-MessageQueue::MessageQueue() : m_running(false), m_acceptingMessages{false} {}
+MessageQueue::MessageQueue(const std::string &threadName)
+    : m_kThreadName{threadName}, m_running(false), m_acceptingMessages{false}
+{
+}
 
 MessageQueue::~MessageQueue()
 {
@@ -77,7 +83,15 @@ void MessageQueue::start()
     }
     m_running = true;
     m_acceptingMessages = true;
-    std::thread startThread(&MessageQueue::processMessages, this);
+    std::thread startThread(
+        [this]()
+        {
+            if (!m_kThreadName.empty() && pthread_setname_np(pthread_self(), m_kThreadName.c_str()) != 0)
+            {
+                GST_WARNING("Failed to set the event loop thread name '%s'", m_kThreadName.c_str());
+            }
+            processMessages();
+        });
     m_workerThread.swap(startThread);
 }
 

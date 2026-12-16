@@ -26,6 +26,7 @@
 #include <gst/gst.h>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 class CallInEventLoopMessage : public Message
@@ -63,7 +64,13 @@ namespace rialto
 class MessageQueue : public IMessageQueue
 {
 public:
-    MessageQueue();
+    /**
+     * @brief The constructor.
+     *
+     * @param[in] threadName : Name given to the event loop thread. Linux allows at most 15 characters. If empty, the
+     *                         name is not set.
+     */
+    explicit MessageQueue(const std::string &threadName = "");
     ~MessageQueue();
 
     void start() override;
@@ -84,6 +91,7 @@ protected:
     bool callInEventLoopInternal(const std::function<void()> &func);
 
 protected:
+    const std::string m_kThreadName;
     std::condition_variable m_condVar;
     std::mutex m_mutex;
     std::deque<std::shared_ptr<Message>> m_queue;
