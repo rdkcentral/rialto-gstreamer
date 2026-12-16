@@ -1118,7 +1118,17 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                         bool async{true};
                         if (m_clientBackend->play(async))
                         {
-                            m_clientState = async ? ClientState::AWAITING_PLAYING : ClientState::PLAYING;
+                            if (async)
+                            {
+                                m_clientState = ClientState::AWAITING_PLAYING;
+                            }
+                            else
+                            {
+                                m_clientState = ClientState::PLAYING;
+                                m_backendQueue->postMessage(
+                                    std::make_shared<PlaybackStateMessage>(firebolt::rialto::PlaybackState::PLAYING,
+                                                                           this));
+                            }
                         }
                     }
                 }

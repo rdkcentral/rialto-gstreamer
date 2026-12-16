@@ -3084,8 +3084,11 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDriveQueuedPlayAfterPausedNotif
     EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(subtitleId, false));
     expectPostMessage();
     EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PAUSED));
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(DoAll(SetArgReferee<0>(false), Return(true)));
+    EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PLAYING));
+    expectPostMessage();
     m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::PLAYING);
 
     gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
     gst_object_unref(subtitleSink);
