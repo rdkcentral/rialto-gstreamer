@@ -79,6 +79,7 @@ bool postHdcpProtectionFailure(RialtoMSEBaseSink *rialtoSink)
     std::unique_ptr<RialtoMSEBaseSink, decltype(&gst_object_unref)> sinkRef{static_cast<RialtoMSEBaseSink *>(
                                                                                 gst_object_ref(rialtoSink)),
                                                                             &gst_object_unref};
+    (void)sinkRef;
     // Same message (name and fields) as posted before, so existing applications (AAMP) are unaffected
     GstStructure *hdcpMsg = gst_structure_new("HDCPProtectionFailure", "message", G_TYPE_STRING,
                                               "HDCP Output Protection Error", "error", G_TYPE_STRING,
