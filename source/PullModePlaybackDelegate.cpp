@@ -979,8 +979,26 @@ void PullModePlaybackDelegate::stopFlushing(bool resetTime)
     }
 }
 
+void PullModePlaybackDelegate::handleSourceAttachFailure()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_sourceAttachFailed = true;
+    const bool wasFlushing = m_isSinkFlushOngoing;
+    clearBuffersUnlocked();
+    m_isSinkFlushOngoing = wasFlushing;
+    m_isServerFlushOngoing = false;
+    m_isTimeResetOngoing = false;
+}
+
 void PullModePlaybackDelegate::flushServer(bool resetTime)
 {
+    if (m_sourceAttachFailed)
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_isServerFlushOngoing = false;
+        m_isTimeResetOngoing = false;
+        return;
+    }
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
     if (!client)
     {

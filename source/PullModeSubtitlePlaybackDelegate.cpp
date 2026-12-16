@@ -44,6 +44,16 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     return PullModePlaybackDelegate::changeState(transition);
 }
 
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (m_sourceAttachFailed)
+    {
+        gst_buffer_unref(buffer);
+        return m_isSinkFlushOngoing ? GST_FLOW_FLUSHING : GST_FLOW_OK;
+    }
+    return PullModePlaybackDelegate::handleBuffer(buffer);
+}
+
 gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, GstEvent *event)
 {
     switch (GST_EVENT_TYPE(event))
@@ -97,7 +107,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             if ((!client) || (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
                                                     PullModePlaybackDelegate::shared_from_this(), streamId)))
             {
-                m_sourceAttachFailed = true;
+                handleSourceAttachFailure();
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
                     completeAsyncStateChange(GST_STATE_PAUSED);

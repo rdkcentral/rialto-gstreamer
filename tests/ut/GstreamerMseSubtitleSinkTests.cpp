@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include "IPullModePlaybackDelegate.h"
 #include "Matchers.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
@@ -114,7 +115,15 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedStateWhenSourceAttachm
     EXPECT_EQ(GST_STATE_PAUSED, currentState);
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
 
+    for (int bufferIndex = 0; bufferIndex < 32; ++bufferIndex)
+    {
+        EXPECT_EQ(GST_FLOW_OK, sink->priv->m_delegate->handleBuffer(gst_buffer_new()));
+        EXPECT_FALSE(std::static_pointer_cast<IPullModePlaybackDelegate>(sink->priv->m_delegate)->getFrontSample());
+    }
+
     GstBus *bus = gst_element_get_bus(pipeline);
+    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_flush_start()));
+    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_flush_stop(TRUE)));
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
     GstMessage *eos = gst_bus_timed_pop_filtered(bus, GST_SECOND, GST_MESSAGE_EOS);
     EXPECT_NE(nullptr, eos);

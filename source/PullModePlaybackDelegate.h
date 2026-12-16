@@ -94,6 +94,7 @@ private:
 
 protected:
     void completeAsyncStateChange(GstState targetState);
+    void handleSourceAttachFailure();
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
