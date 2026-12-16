@@ -3073,6 +3073,45 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRetainSharedAttachedIdentityUnt
     }
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDriveQueuedPlayWhenPausedNotificationArrives)
+{
+    attachAudioVideo();
+    allSourcesWantToPause();
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(m_audioSourceId, false));
+
+    expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PAUSED)).Times(2);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(Return(true));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::AWAITING_PLAYING);
+
+    for (RialtoMSEBaseSink *sink : {m_audioSink, m_videoSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDriveSynchronousQueuedPlayWhenPausedNotificationArrives)
+{
+    attachAudioVideo();
+    allSourcesWantToPause();
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(m_audioSourceId, false));
+
+    expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PAUSED)).Times(2);
+    EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PLAYING)).Times(2);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(DoAll(SetArgReferee<0>(false), Return(true)));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::PLAYING);
+
+    for (RialtoMSEBaseSink *sink : {m_audioSink, m_videoSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRegisterPlayReadinessWithoutReopeningSinkTransition)
 {
     attachAudioVideo();

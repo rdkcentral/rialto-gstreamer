@@ -1107,6 +1107,32 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                     m_clientState = ClientState::PAUSED;
                 }
 
+                if (state == firebolt::rialto::PlaybackState::PLAYING && m_clientState == ClientState::AWAITING_PLAYING)
+                {
+                    m_clientState = ClientState::PLAYING;
+                }
+                else if (state == firebolt::rialto::PlaybackState::PLAYING &&
+                         m_clientState == ClientState::AWAITING_PAUSED)
+                {
+                    GST_WARNING("Outdated Playback State change to PLAYING received. Discarding...");
+                    break;
+                }
+
+                for (auto &source : m_attachedSources)
+                {
+                    if (state == firebolt::rialto::PlaybackState::PAUSED &&
+                        source.second.m_state == ClientState::AWAITING_PAUSED)
+                    {
+                        source.second.m_state = ClientState::PAUSED;
+                    }
+                    else if (state == firebolt::rialto::PlaybackState::PLAYING &&
+                             source.second.m_state == ClientState::AWAITING_PLAYING)
+                    {
+                        source.second.m_state = ClientState::PLAYING;
+                    }
+                    source.second.m_delegate->handleStateChanged(state);
+                }
+
                 if (state == firebolt::rialto::PlaybackState::PAUSED)
                 {
                     const bool sourceWaitingToPlay =
@@ -1131,32 +1157,6 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                             }
                         }
                     }
-                }
-                else if (state == firebolt::rialto::PlaybackState::PLAYING &&
-                         m_clientState == ClientState::AWAITING_PLAYING)
-                {
-                    m_clientState = ClientState::PLAYING;
-                }
-                else if (state == firebolt::rialto::PlaybackState::PLAYING &&
-                         m_clientState == ClientState::AWAITING_PAUSED)
-                {
-                    GST_WARNING("Outdated Playback State change to PLAYING received. Discarding...");
-                    break;
-                }
-
-                for (auto &source : m_attachedSources)
-                {
-                    if (state == firebolt::rialto::PlaybackState::PAUSED &&
-                        source.second.m_state == ClientState::AWAITING_PAUSED)
-                    {
-                        source.second.m_state = ClientState::PAUSED;
-                    }
-                    else if (state == firebolt::rialto::PlaybackState::PLAYING &&
-                             source.second.m_state == ClientState::AWAITING_PLAYING)
-                    {
-                        source.second.m_state = ClientState::PLAYING;
-                    }
-                    source.second.m_delegate->handleStateChanged(state);
                 }
 
                 break;
