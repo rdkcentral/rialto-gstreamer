@@ -226,12 +226,6 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
 
         client->setStopping(false);
 
-        if (m_sourceAttachFailed)
-        {
-            status = GST_STATE_CHANGE_SUCCESS;
-            break;
-        }
-
         m_isSinkFlushOngoing = false;
 
         StateChangeResult result = client->pause(m_sourceId);
@@ -314,12 +308,12 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        if (!m_sourceAttachFailed)
-            client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
+        client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
             m_sourceAttached = false;
+            m_sourceAttachFailed = false;
         }
         break;
     case GST_STATE_CHANGE_READY_TO_NULL:

@@ -48,6 +48,20 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+    {
+        if (m_sourceAttachFailed)
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isEos = true;
+            }
+            handleEos();
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
+    }
     case GST_EVENT_STREAM_START:
     {
         const gchar *streamId = nullptr;
@@ -116,7 +130,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 }
 
                 // check if READY -> PAUSED was requested before source was attached
-                if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
+                if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED || GST_STATE(m_sink) == GST_STATE_PAUSED)
                 {
                     client->pause(m_sourceId);
                 }

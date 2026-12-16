@@ -1035,9 +1035,7 @@ void GStreamerMSEMediaPlayerClient::snapshotSupersededSubtitleFailures()
 
 void GStreamerMSEMediaPlayerClient::reconcileSupersededSubtitleFailures()
 {
-    const std::unordered_map<const RialtoMSEBaseSink *, std::string> supersededKnown{
-        m_supersededFailedSubtitleSinkStreamIds};
-    for (const auto &failure : supersededKnown)
+    for (const auto &failure : m_supersededFailedSubtitleSinkStreamIds)
     {
         const auto current = m_failedSubtitleSinkStreamIds.find(failure.first);
         if (current != m_failedSubtitleSinkStreamIds.end() && current->second == failure.second)
@@ -1486,12 +1484,10 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
                               static_cast<int32_t>(m_attachedSubtitleSinksWithoutStreamId.size());
 
     // A failed subtitle sink must not block startup; audio and video stay strictly required.
-    int32_t knownFailedSubtitleCount = 0;
-    for (const std::string &streamId : m_failedSubtitleStreamIds)
-    {
-        if (m_attachedSubtitleStreamIds.find(streamId) == m_attachedSubtitleStreamIds.end())
-            knownFailedSubtitleCount++;
-    }
+    const auto knownFailedSubtitleCount =
+        std::count_if(m_failedSubtitleStreamIds.begin(), m_failedSubtitleStreamIds.end(),
+                      [this](const std::string &streamId)
+                      { return m_attachedSubtitleStreamIds.find(streamId) == m_attachedSubtitleStreamIds.end(); });
     const int32_t failedSubtitleCount = knownFailedSubtitleCount +
                                         static_cast<int32_t>(m_failedSubtitleSinksWithoutStreamId.size());
     const bool subtitlesAccountedFor = m_subtitleStreams != UNKNOWN_STREAMS_NUMBER &&

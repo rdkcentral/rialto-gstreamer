@@ -103,6 +103,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedStateWhenSourceAttachm
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillRepeatedly(Return(true));
     EXPECT_CALL(m_mediaPipelineMock, stop()).WillRepeatedly(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(false));
 
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
@@ -113,8 +114,41 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedStateWhenSourceAttachm
     EXPECT_EQ(GST_STATE_PAUSED, currentState);
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
 
+    GstBus *bus = gst_element_get_bus(pipeline);
+    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
+    GstMessage *eos = gst_bus_timed_pop_filtered(bus, GST_SECOND, GST_MESSAGE_EOS);
+    EXPECT_NE(nullptr, eos);
+    if (eos)
+        gst_message_unref(eos);
+    gst_object_unref(bus);
+
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
 
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRecoverFailedSubtitleAfterReadyCycle)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    allSourcesWillBeAttached();
+    GstCaps *caps = createDefaultCaps();
+    setCaps(sink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(false));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    const int32_t sourceId = subtitleSourceWillBeAttached(createDefaultMediaSource());
+    setCaps(sink, caps);
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
+
+    GstState currentState = GST_STATE_VOID_PENDING;
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
+    setNullState(pipeline, sourceId);
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
