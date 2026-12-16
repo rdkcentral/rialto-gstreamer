@@ -99,6 +99,8 @@ jobs:
 
       # Run the build script with valgrind
       - name: Run unittests with valgrind
+        env:
+          GLIBC_TUNABLES: glibc.pthread.stack_cache_size=0
         run: |
               python build_ut.py -c -xml -f -val -b ${{ steps.check-branch.outputs.branch }}
 
