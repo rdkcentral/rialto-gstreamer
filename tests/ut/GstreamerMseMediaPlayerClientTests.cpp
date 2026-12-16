@@ -3073,6 +3073,24 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRetainSharedAttachedIdentityUnt
     }
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldDriveQueuedPlayAfterPausedNotification)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 1, 1);
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t subtitleId = attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(subtitleId, false));
+    expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PAUSED));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(Return(true));
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRegisterPlayReadinessWithoutReopeningSinkTransition)
 {
     attachAudioVideo();

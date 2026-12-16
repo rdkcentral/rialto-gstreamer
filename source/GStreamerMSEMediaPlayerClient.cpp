@@ -1106,6 +1106,22 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                 {
                     m_clientState = ClientState::PAUSED;
                 }
+
+                if (state == firebolt::rialto::PlaybackState::PAUSED)
+                {
+                    const bool sourceWaitingToPlay =
+                        std::any_of(m_attachedSources.begin(), m_attachedSources.end(), [](const auto &source)
+                                    { return source.second.m_state == ClientState::AWAITING_PLAYING; });
+                    if (sourceWaitingToPlay &&
+                        checkIfAllAttachedSourcesInStates({ClientState::PAUSED, ClientState::AWAITING_PLAYING}))
+                    {
+                        bool async{true};
+                        if (m_clientBackend->play(async))
+                        {
+                            m_clientState = async ? ClientState::AWAITING_PLAYING : ClientState::PLAYING;
+                        }
+                    }
+                }
                 else if (state == firebolt::rialto::PlaybackState::PLAYING &&
                          m_clientState == ClientState::AWAITING_PLAYING)
                 {
