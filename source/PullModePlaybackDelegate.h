@@ -93,7 +93,7 @@ private:
     void popSampleUnlocked();
 
 protected:
-    void completeAsyncStateChange(GstState targetState);
+    void completeAsyncStateChange();
     void handleSourceAttachFailure();
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};

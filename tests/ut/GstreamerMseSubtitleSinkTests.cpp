@@ -21,6 +21,7 @@
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
+#include <future>
 
 using testing::_;
 using testing::DoAll;
@@ -106,8 +107,18 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedStateWhenSourceAttachm
     EXPECT_CALL(m_mediaPipelineMock, stop()).WillRepeatedly(Return(true));
     EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(false));
 
+    std::promise<void> queryStarted;
+    auto stateQuery =
+        std::async(std::launch::async,
+                   [&]()
+                   {
+                       queryStarted.set_value();
+                       return gst_element_get_state(GST_ELEMENT_CAST(sink), nullptr, nullptr, 2 * GST_SECOND);
+                   });
+    queryStarted.get_future().wait();
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, stateQuery.get());
 
     GstState currentState{GST_STATE_VOID_PENDING};
     GstState pendingState{GST_STATE_VOID_PENDING};

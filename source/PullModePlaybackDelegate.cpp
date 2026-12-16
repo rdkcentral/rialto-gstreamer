@@ -352,22 +352,12 @@ void PullModePlaybackDelegate::postAsyncStart()
     gst_element_post_message(GST_ELEMENT_CAST(m_sink), gst_message_new_async_start(GST_OBJECT(m_sink)));
 }
 
-void PullModePlaybackDelegate::completeAsyncStateChange(GstState targetState)
+void PullModePlaybackDelegate::completeAsyncStateChange()
 {
     if (!m_isStateCommitNeeded)
         return;
 
-    GstState current = GST_STATE(m_sink);
-    GstState next = targetState;
-    GstState pending = GST_STATE_PENDING(m_sink);
-    GstState postNext = next == pending ? GST_STATE_VOID_PENDING : pending;
-
-    GST_STATE(m_sink) = next;
-    GST_STATE_NEXT(m_sink) = postNext;
-    GST_STATE_PENDING(m_sink) = GST_STATE_VOID_PENDING;
-    GST_STATE_RETURN(m_sink) = GST_STATE_CHANGE_SUCCESS;
-
-    gst_element_post_message(m_sink, gst_message_new_state_changed(GST_OBJECT_CAST(m_sink), current, next, pending));
+    gst_element_continue_state(m_sink, GST_STATE_CHANGE_SUCCESS);
     postAsyncDone();
 }
 

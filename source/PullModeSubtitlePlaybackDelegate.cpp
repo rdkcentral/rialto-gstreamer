@@ -110,7 +110,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 handleSourceAttachFailure();
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 if (GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
-                    completeAsyncStateChange(GST_STATE_PAUSED);
+                    completeAsyncStateChange();
             }
             else
             {
