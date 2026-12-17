@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgstRialtoStubs.a CMakeFiles/gstRialtoStubs.dir/source/PlaybinStub.cpp.o
-/usr/bin/ranlib libgstRialtoStubs.a
