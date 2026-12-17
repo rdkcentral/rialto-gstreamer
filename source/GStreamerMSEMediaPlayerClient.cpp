@@ -966,6 +966,7 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                 }
                 for (const auto &source : m_attachedSources)
                 {
+                    GST_WARNING("Naveen EOS TRACE rialto client: END_OF_STREAM from server sourceId=%d", source.first);
                     source.second.m_delegate->handleEos();
                 }
             }
@@ -1594,6 +1595,8 @@ void PullBufferMessage::handle()
         {
             if (delegate->isEos())
             {
+                GST_WARNING_OBJECT(m_rialtoSink, "Naveen EOS TRACE rialto client: sending EOS to server sourceId=%d",
+                                   m_sourceId);
                 isEos = true;
                 progress.markConsumed();
             }
@@ -1635,6 +1638,9 @@ void PullBufferMessage::handle()
         }
 
         firebolt::rialto::AddSegmentStatus addSegmentStatus = m_player->addSegment(m_needDataRequestId, mseData);
+        GST_WARNING_OBJECT(m_rialtoSink,
+                           "Naveen RIALTO CLIENT sent sample to server: sourceId=%d pts=%" GST_TIME_FORMAT " status=%d",
+                           m_sourceId, GST_TIME_ARGS(GST_BUFFER_PTS(buffer)), static_cast<int>(addSegmentStatus));
         gst_buffer_unmap(buffer, &map);
         if (isCancelled())
             return;
@@ -1736,6 +1742,7 @@ FirstFrameReceivedMessage::FirstFrameReceivedMessage(int sourceId, GStreamerMSEM
 
 void FirstFrameReceivedMessage::handle()
 {
+    GST_WARNING("Naveen RIALTO CLIENT first frame rendered notification from server: sourceId=%d", m_sourceId);
     if (!m_player->handleFirstFrameReceived(m_sourceId))
     {
         GST_ERROR("Failed to handle first frame received for sourceId=%d", m_sourceId);

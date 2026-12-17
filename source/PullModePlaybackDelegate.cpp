@@ -738,6 +738,7 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     }
     case GST_EVENT_EOS:
     {
+        GST_WARNING_OBJECT(m_sink, "Naveen EOS TRACE rialto client: received EOS sink=%s", GST_ELEMENT_NAME(m_sink));
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
         m_parkedPullWakeup.wake();
@@ -971,6 +972,8 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
     constexpr size_t kMaxInternalBuffersQueueSize = 24;
     GST_LOG_OBJECT(m_sink, "Handling buffer %p with PTS %" GST_TIME_FORMAT, buffer,
                    GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
+    GST_WARNING_OBJECT(m_sink, "Naveen RIALTO CLIENT received sample: sink=%s pts=%" GST_TIME_FORMAT,
+                       GST_ELEMENT_NAME(m_sink), GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
 
     std::unique_lock<std::mutex> lock(m_sinkMutex);
 
