@@ -119,7 +119,7 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 void PullModePlaybackDelegate::handleEos()
 {
     GstState currentState = GST_STATE(m_sink);
-    if ((currentState != GST_STATE_PAUSED) && (currentState != GST_STATE_PLAYING))
+    if ((currentState != GST_STATE_PAUSED) && (currentState != GST_STATE_PLAYING) && m_sourceAttached)
     {
         GST_ERROR_OBJECT(m_sink, "Sink cannot post a EOS message in state '%s', posting an error instead",
                          gst_element_state_get_name(currentState));
@@ -298,7 +298,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId);
+        if (m_sourceAttached)
+        {
+            client->removeSource(m_sourceId);
+        }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
@@ -738,13 +741,22 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     }
     case GST_EVENT_EOS:
     {
-        std::lock_guard<std::mutex> lock(m_sinkMutex);
-        m_isEos = true;
-        m_parkedPullWakeup.wake();
+        bool sourceAttached;
+        {
+            std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_isEos = true;
+            m_parkedPullWakeup.wake();
+            sourceAttached = m_sourceAttached;
+        }
+
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-        if (client)
+        if (sourceAttached && client)
         {
             client->getFlushAndDataSynchronizer().notifyDataReceived(m_sourceId);
+        }
+        if (!sourceAttached)
+        {
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
         }
         break;
     }

@@ -150,6 +150,10 @@ static GstStateChangeReturn rialto_mse_base_sink_change_state(GstElement *elemen
             }
             else if (result == GST_STATE_CHANGE_ASYNC)
             {
+                if (status == GST_STATE_CHANGE_SUCCESS)
+                {
+                    return GST_STATE_CHANGE_SUCCESS;
+                }
                 return GST_STATE_CHANGE_ASYNC;
             }
         }
