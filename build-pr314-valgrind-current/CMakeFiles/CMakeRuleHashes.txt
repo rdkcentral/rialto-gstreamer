@@ -1,0 +1,10 @@
+# Hashes of file build rules.
+8438d91635da1f32239110d6e666dacf CMakeFiles/googletest-project
+88a1944b54c3df855e9158c8c431fbec CMakeFiles/googletest-project-complete
+78ffa3c7911ca9f7d904ed71f231aca6 deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-build
+540fe9465818701d0041a1aac89dc5af deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-configure
+aadfaab9e43f76d5496706a8770a1009 deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-download
+4d7bb57ed9bc9cd3196c643ce4e6bc71 deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-install
+d0caa331a111ea2e0e818dd001b16a91 deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-mkdir
+3e032d0a89fc964e3a252eed5958323c deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-patch
+d2f741dbf8a9dd51c06cec481fbef0ca deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-update
