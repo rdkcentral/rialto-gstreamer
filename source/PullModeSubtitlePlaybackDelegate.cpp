@@ -42,6 +42,7 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+    case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
         if (m_attachFailed)
         {
             return GST_STATE_CHANGE_SUCCESS;
@@ -57,6 +58,18 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+        if (m_attachFailed.load())
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isEos = true;
+            }
+            handleEos();
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
@@ -79,7 +92,11 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 m_attachFailed = true;
-                postAsyncDone();
+                handleStateChanged(firebolt::rialto::PlaybackState::PAUSED);
+                if (GST_STATE_PENDING(m_sink) != GST_STATE_VOID_PENDING)
+                {
+                    postAsyncDone();
+                }
             }
             else
             {
@@ -323,4 +340,24 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
     }
 
     return nullptr;
+}
+
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (m_attachFailed.load())
+    {
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
+    return PullModePlaybackDelegate::handleBuffer(buffer);
+}
+
+void PullModeSubtitlePlaybackDelegate::handleEos()
+{
+    if (m_attachFailed.load())
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_isEos = true;
+    }
+    PullModePlaybackDelegate::handleEos();
 }

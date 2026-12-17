@@ -428,6 +428,14 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailu
     GstCaps *caps{createDefaultCaps()};
     GstCaps *replacementCaps{gst_caps_new_empty_simple("application/x-subtitle-vtt")};
     setCaps(sink, caps);
+
+    for (uint32_t i = 0; i < 25; ++i)
+    {
+        EXPECT_EQ(GST_FLOW_OK,
+                  rialto_mse_base_sink_chain(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_buffer_new()));
+    }
+    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
+
     setCaps(sink, replacementCaps);
 
     setNullState(pipeline, -1);
