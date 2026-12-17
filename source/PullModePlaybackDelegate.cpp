@@ -366,18 +366,27 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            const bool stateValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED &&
-                                  data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
-                                  data->delegate->m_eosGeneration.load() == data->eosGeneration};
-            if (stateValid)
+            const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration};
+            const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration &&
+                                !data->delegate->m_isTeardown.load()};
+            const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
+            if (transitionValid && pausedValid)
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
             }
             GST_STATE_UNLOCK(element);
-            if (stateValid)
+
+            if (transitionValid && pausedValid)
             {
                 data->delegate->postAsyncDone();
-                data->delegate->handleEos();
+            }
+            if (eosValid)
+            {
+                const GstState currentState{GST_STATE(element)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                {
+                    data->delegate->handleEos();
+                }
             }
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
