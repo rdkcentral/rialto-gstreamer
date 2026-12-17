@@ -108,7 +108,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                 delegate->postAsyncDone();
                             }
                         },
-                        delegateRef, [](gpointer userData)
+                        delegateRef,
+                        [](gpointer userData)
                         { delete static_cast<std::shared_ptr<PullModeSubtitlePlaybackDelegate> *>(userData); });
                 }
             }
