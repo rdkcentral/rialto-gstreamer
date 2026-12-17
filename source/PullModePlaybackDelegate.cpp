@@ -157,8 +157,9 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
         firebolt::rialto::PlaybackState state;
+        uint64_t transitionGeneration;
     };
-    auto *callbackData = new CallbackData{shared_from_this(), state};
+    auto *callbackData = new CallbackData{shared_from_this(), state, m_transitionGeneration.load()};
     gst_element_call_async(
         m_sink,
         [](GstElement *element, gpointer userData)
@@ -167,7 +168,8 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
             bool completed{false};
             bool retryPlaying{false};
             GST_STATE_LOCK(element);
-            if (data->delegate->m_isStateCommitNeeded)
+            if (data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                !data->delegate->m_isTeardown.load() && data->delegate->m_isStateCommitNeeded)
             {
                 GstState current = GST_STATE(element);
                 GstState next = GST_STATE_NEXT(element);
