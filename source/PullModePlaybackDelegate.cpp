@@ -298,7 +298,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId);
+        if (m_sourceAttached)
+        {
+            client->removeSource(m_sourceId);
+        }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
@@ -345,6 +348,30 @@ void PullModePlaybackDelegate::postAsyncDone()
 {
     m_isStateCommitNeeded = false;
     gst_element_post_message(m_sink, gst_message_new_async_done(GST_OBJECT_CAST(m_sink), GST_CLOCK_TIME_NONE));
+}
+
+bool PullModePlaybackDelegate::completePausedTransition()
+{
+    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    {
+        return false;
+    }
+
+    GstState current = GST_STATE(m_sink);
+    GstState next = GST_STATE_NEXT(m_sink);
+    GstState pending = GST_STATE_PENDING(m_sink);
+    GstState postNext = next == pending ? GST_STATE_VOID_PENDING : pending;
+
+    GST_STATE(m_sink) = next;
+    GST_STATE_NEXT(m_sink) = postNext;
+    GST_STATE_PENDING(m_sink) = GST_STATE_VOID_PENDING;
+    GST_STATE_RETURN(m_sink) = GST_STATE_CHANGE_SUCCESS;
+
+    GST_INFO_OBJECT(m_sink, "Locally completing async transition to PAUSED");
+    gst_element_post_message(m_sink,
+                             gst_message_new_state_changed(GST_OBJECT_CAST(m_sink), current, next, pending));
+    postAsyncDone();
+    return true;
 }
 
 void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *value)
@@ -958,6 +985,12 @@ void PullModePlaybackDelegate::flushServer(bool resetTime)
         return;
     }
 
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        GST_INFO_OBJECT(m_sink, "Skipping server flush for unattached SUBTITLE source");
+        return;
+    }
+
     {
         std::unique_lock<std::mutex> lock(m_sinkMutex);
         m_isServerFlushOngoing = true;
@@ -973,6 +1006,20 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
                    GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
 
     std::unique_lock<std::mutex> lock(m_sinkMutex);
+
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        if (m_isSinkFlushOngoing)
+        {
+            GST_DEBUG_OBJECT(m_sink, "Discarding unavailable SUBTITLE buffer during flushing");
+            gst_buffer_unref(buffer);
+            return GST_FLOW_FLUSHING;
+        }
+
+        GST_DEBUG_OBJECT(m_sink, "Discarding unavailable SUBTITLE buffer");
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
 
     const auto maxSize = kMaxInternalBuffersQueueSize;
     if (m_samples.size() >= maxSize)

@@ -37,6 +37,16 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         {
             return GST_STATE_CHANGE_FAILURE;
         }
+        break;
+    }
+    case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+    case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
+    {
+        if (!m_sourceAttached)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     }
     default:
         break;
@@ -48,6 +58,16 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+    {
+        if (!m_sourceAttached)
+        {
+            handleEos();
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
+    }
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
@@ -68,6 +88,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                     PullModePlaybackDelegate::shared_from_this())))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
+                completePausedTransition();
             }
             else
             {
@@ -105,6 +127,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         else
         {
             GST_ERROR_OBJECT(m_sink, "Failed to create SUBTITLE source");
+            // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
+            completePausedTransition();
         }
 
         break;
