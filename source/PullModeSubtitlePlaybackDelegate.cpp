@@ -159,7 +159,29 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
             }
-            handleEos();
+            if (!completePausedTransitionAndHandleEos())
+            {
+                handleEos();
+            }
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
+    case GST_EVENT_FLUSH_STOP:
+        if (m_sourceAttachFailed.load())
+        {
+            gboolean resetTime{FALSE};
+            gst_event_parse_flush_stop(event, &resetTime);
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isSinkFlushOngoing = false;
+                m_isServerFlushOngoing = false;
+                m_isTimeResetOngoing = false;
+            }
+            if (resetTime)
+            {
+                gst_element_post_message(m_sink, gst_message_new_reset_time(GST_OBJECT_CAST(m_sink), 0));
+            }
             gst_event_unref(event);
             return TRUE;
         }

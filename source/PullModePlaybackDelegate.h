@@ -93,6 +93,7 @@ private:
 
 protected:
     void postAsyncDone();
+    bool completePausedTransitionAndHandleEos();
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};

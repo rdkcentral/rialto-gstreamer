@@ -341,6 +341,34 @@ void PullModePlaybackDelegate::postAsyncStart()
     gst_element_post_message(GST_ELEMENT_CAST(m_sink), gst_message_new_async_start(GST_OBJECT(m_sink)));
 }
 
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
+{
+    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    {
+        postAsyncDone();
+        return false;
+    }
+
+    auto *delegateRef = new std::shared_ptr<PullModePlaybackDelegate>{shared_from_this()};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto &delegate = *static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData);
+            GST_STATE_LOCK(element);
+            if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+            {
+                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+            }
+            GST_STATE_UNLOCK(element);
+            delegate->postAsyncDone();
+            delegate->handleEos();
+        },
+        delegateRef,
+        [](gpointer userData) { delete static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData); });
+    return true;
+}
+
 void PullModePlaybackDelegate::postAsyncDone()
 {
     m_isStateCommitNeeded = false;
