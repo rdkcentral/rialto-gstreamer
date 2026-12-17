@@ -816,7 +816,17 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
     m_backendQueue->callInEventLoop(
         [&]()
         {
+            if (source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE && m_subtitleAttachmentFailed)
+            {
+                GST_WARNING_OBJECT(rialtoSink, "Subtitle attachment already failed. Not retrying");
+                return;
+            }
+
             result = m_clientBackend->attachSource(source);
+            if (!result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+            {
+                m_subtitleAttachmentFailed = true;
+            }
 
             if (result)
             {
@@ -900,7 +910,13 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
         {
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
+            {
                 sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
+                if (sourceIt->second.getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+                {
+                    sourceIt->second.m_bufferPuller->stop();
+                }
+            }
             if (!m_clientBackend->removeSource(sourceId))
             {
                 GST_WARNING("Remove source %d failed", sourceId);
@@ -1303,7 +1319,7 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
     }
 
     return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources == m_subtitleStreams;
+           attachedSubtitleSources + (m_subtitleAttachmentFailed ? 1 : 0) == m_subtitleStreams;
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)
