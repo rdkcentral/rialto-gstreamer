@@ -366,6 +366,7 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
+            std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
             const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration};
             const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration &&
                                 !data->delegate->m_isTeardown.load()};
