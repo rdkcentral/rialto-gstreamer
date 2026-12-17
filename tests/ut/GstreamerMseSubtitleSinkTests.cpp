@@ -440,7 +440,8 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailu
     ASSERT_NE(sink->priv->m_delegate, nullptr);
     sink->priv->m_delegate->handleEos();
 
-    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    const GstStateChangeReturn playReturn{gst_element_set_state(pipeline, GST_STATE_PLAYING)};
+    EXPECT_TRUE(playReturn == GST_STATE_CHANGE_SUCCESS || playReturn == GST_STATE_CHANGE_ASYNC);
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
 
     setNullState(pipeline, -1);

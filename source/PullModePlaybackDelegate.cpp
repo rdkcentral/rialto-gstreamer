@@ -185,12 +185,11 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
                     completed = true;
                 }
             }
-            GST_STATE_UNLOCK(element);
-
             if (completed)
             {
                 data->delegate->postAsyncDone();
             }
+            GST_STATE_UNLOCK(element);
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
 }
@@ -263,6 +262,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         {
             GST_ERROR_OBJECT(m_sink, "Failed to change state to playing");
             return GST_STATE_CHANGE_FAILURE;
+        }
+        else
+        {
+            status = GST_STATE_CHANGE_ASYNC;
         }
 
         break;
