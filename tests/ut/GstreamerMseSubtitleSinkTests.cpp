@@ -415,3 +415,38 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailure)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    GstCaps *replacementCaps{gst_caps_new_empty_simple("application/x-subtitle-vtt")};
+    setCaps(sink, caps);
+
+    for (uint32_t i = 0; i < 25; ++i)
+    {
+        EXPECT_EQ(GST_FLOW_OK,
+                  rialto_mse_base_sink_chain(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_buffer_new()));
+    }
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_stop(TRUE)));
+    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_caps(replacementCaps)));
+    ASSERT_NE(sink->priv->m_delegate, nullptr);
+    sink->priv->m_delegate->handleEos();
+
+    const GstStateChangeReturn playReturn{gst_element_set_state(pipeline, GST_STATE_PLAYING)};
+    EXPECT_TRUE(playReturn == GST_STATE_CHANGE_SUCCESS || playReturn == GST_STATE_CHANGE_ASYNC);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+
+    setNullState(pipeline, -1);
+
+    gst_caps_unref(replacementCaps);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}

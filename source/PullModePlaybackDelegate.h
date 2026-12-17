@@ -73,10 +73,11 @@ public:
 
 protected:
     bool attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth = 0, const uint32_t maxVideoHeight = 0);
+    void postAsyncDone();
+    bool completePausedTransitionAndHandleEos();
 
 private:
     void clearBuffersUnlocked();
-    void postAsyncDone();
     void copySegment(GstEvent *event);
     void setSegment();
     void changePlaybackRate(GstEvent *event);
@@ -107,6 +108,9 @@ protected:
     bool m_isServerFlushOngoing{false};
     bool m_isTimeResetOngoing{false};
     std::atomic<bool> m_isStateCommitNeeded{false};
+    std::atomic<bool> m_isTeardown{false};
+    std::atomic<uint64_t> m_transitionGeneration{0};
+    std::atomic<uint64_t> m_eosGeneration{0};
     mutable std::mutex m_sinkMutex{};
 
     std::condition_variable m_needDataCondVariable{};

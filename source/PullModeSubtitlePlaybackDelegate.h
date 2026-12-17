@@ -31,6 +31,8 @@ public:
 
     GstStateChangeReturn changeState(GstStateChange transition) override;
     gboolean handleEvent(GstPad *pad, GstObject *parent, GstEvent *event) override;
+    GstFlowReturn handleBuffer(GstBuffer *buffer) override;
+    void handleEos() override;
     void getProperty(const Property &type, GValue *value) override;
     void setProperty(const Property &type, const GValue *value) override;
     void handleQos(uint64_t processed, uint64_t dropped) const override;
@@ -42,6 +44,8 @@ private:
     mutable std::mutex m_mutex;
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
+    std::atomic<bool> m_attachAttempted{false};
+    std::atomic<bool> m_attachFailed{false};
     std::atomic<bool> m_isMuted{false};
     bool m_isMuteQueued{false};
     uint32_t m_videoId{0};
