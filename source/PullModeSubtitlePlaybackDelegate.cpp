@@ -34,11 +34,19 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
         m_attachAttempted = false;
+        m_attachFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
+        break;
     }
+    case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+        if (m_attachFailed)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     default:
         break;
     }
@@ -70,6 +78,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                     PullModePlaybackDelegate::shared_from_this())))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                m_attachFailed = true;
+                postAsyncDone();
             }
             else
             {

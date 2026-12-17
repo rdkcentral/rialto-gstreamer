@@ -73,10 +73,10 @@ public:
 
 protected:
     bool attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth = 0, const uint32_t maxVideoHeight = 0);
+    void postAsyncDone();
 
 private:
     void clearBuffersUnlocked();
-    void postAsyncDone();
     void copySegment(GstEvent *event);
     void setSegment();
     void changePlaybackRate(GstEvent *event);

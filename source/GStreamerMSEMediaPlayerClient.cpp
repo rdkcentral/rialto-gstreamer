@@ -120,14 +120,14 @@ GStreamerMSEMediaPlayerClient::GStreamerMSEMediaPlayerClient(
     const std::shared_ptr<firebolt::rialto::client::MediaPlayerClientBackendInterface> &MediaPlayerClientBackend,
     const uint32_t maxVideoWidth, const uint32_t maxVideoHeight, bool isLive, const char *videoParkDisableFile)
     : m_backendQueue{messageQueueFactory->createMessageQueue()}, m_messageQueueFactory{messageQueueFactory},
-      m_clientBackend(MediaPlayerClientBackend), m_position(0), m_duration(0),
-      m_subscribedMetricTypes{static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_FRAME_DROP),
-                              static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_FRAME_DROP),
-                              static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_FRAME_REPEAT),
-                              static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_GAP),
-                              static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_DECODE_ERROR),
-                              static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_DECODE_ERROR),
-                              static_cast<uint32_t>(firebolt::rialto::MetricType::BUFFER_UNDERFLOW)},
+      m_clientBackend(MediaPlayerClientBackend), m_position(0),
+      m_duration(0), m_subscribedMetricTypes{static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_FRAME_DROP),
+                                             static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_FRAME_DROP),
+                                             static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_FRAME_REPEAT),
+                                             static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_GAP),
+                                             static_cast<uint32_t>(firebolt::rialto::MetricType::VIDEO_DECODE_ERROR),
+                                             static_cast<uint32_t>(firebolt::rialto::MetricType::AUDIO_DECODE_ERROR),
+                                             static_cast<uint32_t>(firebolt::rialto::MetricType::BUFFER_UNDERFLOW)},
       m_audioStreams{UNKNOWN_STREAMS_NUMBER}, m_videoStreams{UNKNOWN_STREAMS_NUMBER},
       m_subtitleStreams{UNKNOWN_STREAMS_NUMBER}, m_videoRectangle{0, 0, 1920, 1080}, m_streamingStopped(false),
       m_maxWidth(maxVideoWidth == 0 ? DEFAULT_MAX_VIDEO_WIDTH : maxVideoWidth),
@@ -816,7 +816,8 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
     m_backendQueue->callInEventLoop(
         [&]()
         {
-            if (source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE && m_subtitleAttachmentFailed)
+            if (source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE &&
+                m_failedSubtitleSinks.count(rialtoSink) != 0)
             {
                 GST_WARNING_OBJECT(rialtoSink, "Subtitle attachment already failed. Not retrying");
                 return;
@@ -825,7 +826,11 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
             result = m_clientBackend->attachSource(source);
             if (!result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
             {
-                m_subtitleAttachmentFailed = true;
+                m_failedSubtitleSinks.insert(rialtoSink);
+            }
+            else if (result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+            {
+                m_failedSubtitleSinks.erase(rialtoSink);
             }
 
             if (result)
@@ -911,6 +916,7 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt != m_attachedSources.end())
             {
+                m_failedSubtitleSinks.erase(sourceIt->second.m_rialtoSink);
                 sourceIt->second.m_requestPark.cancel(*sourceIt->second.m_delegate);
                 if (sourceIt->second.getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
                 {
@@ -1293,7 +1299,8 @@ IFlushAndDataSynchronizer &GStreamerMSEMediaPlayerClient::getFlushAndDataSynchro
 
 bool GStreamerMSEMediaPlayerClient::checkIfAllAttachedSourcesInStates(const std::vector<ClientState> &states)
 {
-    return std::all_of(m_attachedSources.begin(), m_attachedSources.end(), [states](const auto &source)
+    return std::all_of(m_attachedSources.begin(), m_attachedSources.end(),
+                       [states](const auto &source)
                        { return std::find(states.begin(), states.end(), source.second.m_state) != states.end(); });
 }
 
@@ -1318,8 +1325,11 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
-    return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources + (m_subtitleAttachmentFailed ? 1 : 0) == m_subtitleStreams;
+    const bool subtitlesAccountedFor = m_subtitleStreams != UNKNOWN_STREAMS_NUMBER &&
+                                       attachedSubtitleSources + static_cast<int32_t>(m_failedSubtitleSinks.size()) >=
+                                           m_subtitleStreams;
+
+    return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams && subtitlesAccountedFor;
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)
@@ -1532,8 +1542,8 @@ bool BufferPuller::requestPullBuffer(int sourceId, size_t frameCount, unsigned i
 HaveDataMessage::HaveDataMessage(firebolt::rialto::MediaSourceStatus status, int sourceId,
                                  unsigned int needDataRequestId, GStreamerMSEMediaPlayerClient *player,
                                  const std::shared_ptr<ParkedNeedDataRequest> &parkedRequest)
-    : m_status(status), m_sourceId(sourceId), m_needDataRequestId(needDataRequestId), m_player(player),
-      m_parkedRequest{parkedRequest}
+    : m_status(status), m_sourceId(sourceId), m_needDataRequestId(needDataRequestId),
+      m_player(player), m_parkedRequest{parkedRequest}
 {
 }
 
