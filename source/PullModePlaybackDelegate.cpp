@@ -218,6 +218,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_transitionGeneration.fetch_add(1);
         m_isTeardown = false;
         if (!client)
         {
@@ -366,29 +367,26 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
             const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration};
-            const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration &&
-                                !data->delegate->m_isTeardown.load()};
             const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
             if (transitionValid && pausedValid)
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-            }
-            GST_STATE_UNLOCK(element);
-
-            if (transitionValid && pausedValid)
-            {
                 data->delegate->postAsyncDone();
             }
-            if (eosValid)
+
             {
+                std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
+                const bool eosValid{transitionValid && data->delegate->m_eosGeneration.load() == data->eosGeneration &&
+                                    !data->delegate->m_isTeardown.load() && !data->delegate->m_isSinkFlushOngoing &&
+                                    !data->delegate->m_isServerFlushOngoing};
                 const GstState currentState{GST_STATE(element)};
-                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                if (eosValid && (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING))
                 {
-                    data->delegate->handleEos();
+                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
                 }
             }
+            GST_STATE_UNLOCK(element);
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
     return true;
