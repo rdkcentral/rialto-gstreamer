@@ -61,6 +61,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     case GST_EVENT_EOS:
         if (m_attachFailed.load())
         {
+            m_eosGeneration.fetch_add(1);
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
