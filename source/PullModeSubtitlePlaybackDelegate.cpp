@@ -33,6 +33,7 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_attachmentFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
@@ -72,7 +73,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached)
+        if (m_sourceAttached || m_attachmentFailed)
         {
             GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
             break;
@@ -88,6 +89,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                     PullModePlaybackDelegate::shared_from_this())))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                m_attachmentFailed = true;
                 // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
                 completePausedTransition();
             }
@@ -127,6 +129,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         else
         {
             GST_ERROR_OBJECT(m_sink, "Failed to create SUBTITLE source");
+            m_attachmentFailed = true;
             // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
             completePausedTransition();
         }

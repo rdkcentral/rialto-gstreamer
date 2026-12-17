@@ -1,0 +1,5 @@
+if(EXISTS "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/tests/ut/GstRialtoUnitTests[1]_tests.cmake")
+  include("/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/tests/ut/GstRialtoUnitTests[1]_tests.cmake")
+else()
+  add_test(GstRialtoUnitTests_NOT_BUILT GstRialtoUnitTests_NOT_BUILT)
+endif()

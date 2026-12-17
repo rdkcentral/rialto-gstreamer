@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/CMakeFiles/googletest-project"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/CMakeFiles/googletest-project.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/CMakeFiles/googletest-project-complete.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-build.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-configure.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-download.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-install.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-mkdir.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-patch.rule"
+		},
+		{
+			"file" : "/home/user/Documents/Tickets/RDKEMW-27231/RDKEMW-15060/RDKEMW-29501/rialto-gstreamer/build-pr315-check/deps/googletest-1.12.1/src/googletest-project-stamp/googletest-project-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"googletest-project"
+		],
+		"name" : "googletest-project"
+	}
+}
