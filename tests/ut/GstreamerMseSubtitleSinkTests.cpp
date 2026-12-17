@@ -382,6 +382,147 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventValueNotPrese
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldKeepPlayingWhenSubtitleSourceReportsPlaybackError)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(2).WillRepeatedly(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    auto mediaPipelineClient{m_mediaPipelineClient.lock()};
+    ASSERT_TRUE(mediaPipelineClient);
+    mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+
+    setPlayingState(pipeline);
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PLAYING);
+
+    GstBus *bus{gst_element_get_bus(pipeline)};
+    ASSERT_NE(bus, nullptr);
+    GstMessage *message{
+        gst_bus_timed_pop_filtered(bus, GST_SECOND,
+                                   static_cast<GstMessageType>(GST_MESSAGE_ASYNC_DONE | GST_MESSAGE_ERROR))};
+    ASSERT_NE(message, nullptr);
+    EXPECT_EQ(GST_MESSAGE_TYPE(message), GST_MESSAGE_ASYNC_DONE);
+    gst_message_unref(message);
+    gst_object_unref(bus);
+
+    EXPECT_FALSE(waitForMessage(pipeline, GST_MESSAGE_ERROR));
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAllowUserControlsAndPauseResumeAfterSubtitleError)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(3).WillRepeatedly(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    auto mediaPipelineClient{m_mediaPipelineClient.lock()};
+    ASSERT_TRUE(mediaPipelineClient);
+    mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, true)).WillOnce(Return(true));
+    g_object_set(sink, "mute", TRUE, nullptr);
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier("SERVICE2")).WillOnce(Return(true));
+    g_object_set(sink, "text-track-identifier", "SERVICE2", nullptr);
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, false)).WillOnce(Return(true));
+    g_object_set(sink, "mute", FALSE, nullptr);
+
+    setPlayingState(pipeline);
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PLAYING);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    setPlayingState(pipeline);
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PLAYING);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, true)).WillOnce(Return(true));
+    g_object_set(sink, "mute", TRUE, nullptr);
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier("SERVICE3")).WillOnce(Return(true));
+    g_object_set(sink, "text-track-identifier", "SERVICE3", nullptr);
+
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldForwardNewSegmentPositionsAfterSubtitleError)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(2).WillRepeatedly(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    auto mediaPipelineClient{m_mediaPipelineClient.lock()};
+    ASSERT_TRUE(mediaPipelineClient);
+    mediaPipelineClient->notifyPlaybackError(sourceId, firebolt::rialto::PlaybackError::UNKNOWN);
+
+    setPlayingState(pipeline);
+    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PLAYING);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    for (guint64 position : {guint64{30 * GST_SECOND}, guint64{5 * GST_SECOND}})
+    {
+        GstSegment segment;
+        gst_segment_init(&segment, GST_FORMAT_TIME);
+        segment.start = position;
+        segment.position = position;
+        EXPECT_CALL(m_mediaPipelineMock, setSourcePosition(sourceId, position, false, 1.0, GST_CLOCK_TIME_NONE))
+            .WillOnce(Return(true));
+        EXPECT_TRUE(
+            rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_segment(&segment)));
+    }
+
+    EXPECT_FALSE(waitForMessage(pipeline, GST_MESSAGE_ERROR));
+
+    GstState state{GST_STATE_NULL};
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &state, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PLAYING, state);
+
+    setNullState(pipeline, sourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
 {
     constexpr guint64 kOffset{4325};
