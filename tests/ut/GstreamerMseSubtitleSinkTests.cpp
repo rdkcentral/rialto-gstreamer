@@ -414,8 +414,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompleteEosLocallyWhenSubtitleIsUnav
     EXPECT_TRUE(playingResult == GST_STATE_CHANGE_SUCCESS || playingResult == GST_STATE_CHANGE_ASYNC);
     GstState currentState{GST_STATE_VOID_PENDING};
     GstState pendingState{GST_STATE_VOID_PENDING};
-    EXPECT_NE(GST_STATE_CHANGE_FAILURE,
-              gst_element_get_state(pipeline, &currentState, &pendingState, GST_SECOND));
+    EXPECT_NE(GST_STATE_CHANGE_FAILURE, gst_element_get_state(pipeline, &currentState, &pendingState, GST_SECOND));
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
 

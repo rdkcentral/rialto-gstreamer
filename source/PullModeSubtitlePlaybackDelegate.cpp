@@ -50,14 +50,6 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
         if (m_attachmentFailed || !m_sourceAttached)
         {
-            GstState currentState{GST_STATE(m_sink)};
-            GST_STATE(m_sink) = GST_STATE_PLAYING;
-            GST_STATE_NEXT(m_sink) = GST_STATE_VOID_PENDING;
-            GST_STATE_PENDING(m_sink) = GST_STATE_VOID_PENDING;
-            GST_STATE_RETURN(m_sink) = GST_STATE_CHANGE_SUCCESS;
-            gst_element_post_message(m_sink,
-                                     gst_message_new_state_changed(GST_OBJECT_CAST(m_sink), currentState,
-                                                                   GST_STATE_PLAYING, GST_STATE_VOID_PENDING));
             return GST_STATE_CHANGE_SUCCESS;
         }
         break;
@@ -84,7 +76,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
             }
-            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+            handleEos();
             gst_event_unref(event);
             return TRUE;
         }

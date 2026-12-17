@@ -135,6 +135,14 @@ void PullModePlaybackDelegate::handleEos()
         if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
         {
             gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+
+            GstObject *parentObject{gst_object_get_parent(GST_OBJECT_CAST(m_sink))};
+            if (parentObject)
+            {
+                GstElement *parent{GST_ELEMENT_CAST(parentObject)};
+                gst_element_post_message(parent, gst_message_new_eos(GST_OBJECT_CAST(parent)));
+                gst_object_unref(parentObject);
+            }
         }
         else
         {
