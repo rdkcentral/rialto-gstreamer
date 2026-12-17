@@ -368,8 +368,7 @@ bool PullModePlaybackDelegate::completePausedTransition()
     GST_STATE_RETURN(m_sink) = GST_STATE_CHANGE_SUCCESS;
 
     GST_INFO_OBJECT(m_sink, "Locally completing async transition to PAUSED");
-    gst_element_post_message(m_sink,
-                             gst_message_new_state_changed(GST_OBJECT_CAST(m_sink), current, next, pending));
+    gst_element_post_message(m_sink, gst_message_new_state_changed(GST_OBJECT_CAST(m_sink), current, next, pending));
     postAsyncDone();
     return true;
 }
