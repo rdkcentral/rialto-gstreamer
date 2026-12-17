@@ -389,7 +389,7 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
 {
     if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
     {
-        handleEos();
+        postAsyncDone();
         return false;
     }
 
@@ -405,6 +405,7 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
             }
             GST_STATE_UNLOCK(element);
+            delegate->postAsyncDone();
             delegate->handleEos();
         },
         delegateRef,
