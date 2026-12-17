@@ -789,6 +789,7 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     }
     case GST_EVENT_EOS:
     {
+        m_eosGeneration.fetch_add(1);
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
         m_parkedPullWakeup.wake();
