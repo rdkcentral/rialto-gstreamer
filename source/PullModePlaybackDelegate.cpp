@@ -358,6 +358,60 @@ void PullModePlaybackDelegate::postAsyncDone()
     gst_element_post_message(m_sink, gst_message_new_async_done(GST_OBJECT_CAST(m_sink), GST_CLOCK_TIME_NONE));
 }
 
+bool PullModePlaybackDelegate::completePausedTransition()
+{
+    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    {
+        postAsyncDone();
+        return false;
+    }
+
+    auto *delegateRef = new std::shared_ptr<PullModePlaybackDelegate>{shared_from_this()};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto &delegate = *static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData);
+            GST_STATE_LOCK(element);
+            if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+            {
+                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+            }
+            GST_STATE_UNLOCK(element);
+            delegate->postAsyncDone();
+        },
+        delegateRef,
+        [](gpointer userData) { delete static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData); });
+    return true;
+}
+
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
+{
+    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    {
+        handleEos();
+        return false;
+    }
+
+    auto *delegateRef = new std::shared_ptr<PullModePlaybackDelegate>{shared_from_this()};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto &delegate = *static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData);
+            GST_STATE_LOCK(element);
+            if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+            {
+                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+            }
+            GST_STATE_UNLOCK(element);
+            delegate->handleEos();
+        },
+        delegateRef,
+        [](gpointer userData) { delete static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData); });
+    return true;
+}
+
 void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *value)
 {
     switch (type)
@@ -988,6 +1042,14 @@ void PullModePlaybackDelegate::flushServer(bool resetTime)
 
 GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
 {
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        std::unique_lock lock{m_sinkMutex};
+        const bool isFlushing = m_isSinkFlushOngoing;
+        gst_buffer_unref(buffer);
+        return isFlushing ? GST_FLOW_FLUSHING : GST_FLOW_OK;
+    }
+
     constexpr size_t kMaxInternalBuffersQueueSize = 24;
     GST_LOG_OBJECT(m_sink, "Handling buffer %p with PTS %" GST_TIME_FORMAT, buffer,
                    GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));

@@ -76,6 +76,8 @@ protected:
 
 protected:
     void postAsyncDone();
+    bool completePausedTransition();
+    bool completePausedTransitionAndHandleEos();
 
 private:
     void clearBuffersUnlocked();

@@ -76,7 +76,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
             }
-            handleEos();
+            if (!completePausedTransitionAndHandleEos())
+            {
+                handleEos();
+            }
             gst_event_unref(event);
             return TRUE;
         }
@@ -102,8 +105,13 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         if (subtitleSource)
         {
             std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-            if ((!client) || (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
-                                                    PullModePlaybackDelegate::shared_from_this())))
+            if (!client)
+            {
+                GST_INFO_OBJECT(m_sink, "Deferring SUBTITLE attachment until client is available");
+                break;
+            }
+            if (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
+                                      PullModePlaybackDelegate::shared_from_this()))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 m_attachmentFailed = true;
@@ -114,7 +122,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     m_isTextTrackIdentifierQueued = false;
                     m_queuedOffset.reset();
                 }
-                postAsyncDone();
+                completePausedTransition();
             }
             else
             {
