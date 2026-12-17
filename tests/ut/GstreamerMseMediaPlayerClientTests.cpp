@@ -3397,12 +3397,16 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldExerciseSubtitleSupersededRecon
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(retrySubtitle.get()))).WillOnce(Return(false));
     EXPECT_FALSE(m_sut->attachSource(retrySubtitle, failedSubtitleSink, m_delegateMock, std::string{"subtitle-stream-1"}));
 
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(-1)).WillOnce(Return(true));
+    m_sut->removeSource(-1, failedSubtitleSink);
+
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(replacementId)).WillOnce(Return(true));
     m_sut->removeSource(replacementId, replacementSubtitleSink);
 
     bufferPullerWillBeCreated();
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
     attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::IDLE);
 
     for (RialtoMSEBaseSink *sink : {audioSink, videoSink, failedSubtitleSink, replacementSubtitleSink})
     {
