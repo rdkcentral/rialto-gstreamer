@@ -33,6 +33,7 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_transitionGeneration.fetch_add(1);
         m_sourceAttachFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
@@ -93,14 +94,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                             GST_STATE_LOCK(element);
                             if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED &&
                                 GST_STATE_PENDING(element) != GST_STATE_VOID_PENDING &&
-                                delegate->m_isStateCommitNeeded.exchange(false))
+                                delegate->m_isStateCommitNeeded.load())
                             {
                                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                                 stateTransitionCompleted = true;
-                            }
-                            else
-                            {
-                                delegate->m_isStateCommitNeeded = false;
                             }
                             GST_STATE_UNLOCK(element);
                             if (stateTransitionCompleted)
@@ -157,14 +154,27 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         {
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_eosGeneration.fetch_add(1);
                 m_isEos = true;
             }
             if (!completePausedTransitionAndHandleEos())
             {
-                handleEos();
+                GstState currentState{GST_STATE(m_sink)};
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                if ((currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING) && !m_isSinkFlushOngoing &&
+                    !m_isServerFlushOngoing)
+                {
+                    gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                }
             }
             gst_event_unref(event);
             return TRUE;
+        }
+        break;
+    case GST_EVENT_FLUSH_START:
+        if (m_sourceAttachFailed.load())
+        {
+            m_eosGeneration.fetch_add(1);
         }
         break;
     case GST_EVENT_FLUSH_STOP:
@@ -174,6 +184,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             gst_event_parse_flush_stop(event, &resetTime);
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_eosGeneration.fetch_add(1);
+                m_isEos = false;
                 m_isSinkFlushOngoing = false;
                 m_isServerFlushOngoing = false;
                 m_isTimeResetOngoing = false;
@@ -406,6 +418,11 @@ void PullModeSubtitlePlaybackDelegate::handleEos()
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
+        if (!m_isTeardown && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+        {
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+            return;
+        }
     }
     PullModePlaybackDelegate::handleEos();
 }

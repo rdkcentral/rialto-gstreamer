@@ -218,6 +218,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_isTeardown = false;
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -284,6 +285,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_READY:
+        m_isTeardown = true;
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -306,6 +308,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
         break;
     case GST_STATE_CHANGE_READY_TO_NULL:
+        m_isTeardown = true;
         // Playback will be stopped once all sources are finished and ref count
         // of the media pipeline object reaches 0
         m_mediaPlayerManager.releaseMediaPlayerClient();
@@ -345,27 +348,39 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
 {
     if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
     {
-        postAsyncDone();
         return false;
     }
 
-    auto *delegateRef = new std::shared_ptr<PullModePlaybackDelegate>{shared_from_this()};
+    const uint64_t transitionGeneration{m_transitionGeneration.load()};
+    const uint64_t eosGeneration{m_eosGeneration.load()};
+    struct CallbackData
+    {
+        std::shared_ptr<PullModePlaybackDelegate> delegate;
+        uint64_t transitionGeneration;
+        uint64_t eosGeneration;
+    };
+    auto *callbackData = new CallbackData{shared_from_this(), transitionGeneration, eosGeneration};
     gst_element_call_async(
         m_sink,
         [](GstElement *element, gpointer userData)
         {
-            auto &delegate = *static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData);
+            auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+            const bool stateValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED &&
+                                  data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                                  data->delegate->m_eosGeneration.load() == data->eosGeneration};
+            if (stateValid)
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
             }
             GST_STATE_UNLOCK(element);
-            delegate->postAsyncDone();
-            delegate->handleEos();
+            if (stateValid)
+            {
+                data->delegate->postAsyncDone();
+                data->delegate->handleEos();
+            }
         },
-        delegateRef,
-        [](gpointer userData) { delete static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData); });
+        callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
     return true;
 }
 
