@@ -94,6 +94,7 @@ private:
 protected:
     void postAsyncDone();
     bool completePausedTransitionAndHandleEos();
+    bool completePausedTransitionAndHandleEos(uint64_t eosGeneration);
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};

@@ -152,17 +152,18 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     case GST_EVENT_EOS:
         if (m_sourceAttachFailed.load())
         {
+            uint64_t eosGeneration{0};
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
-                m_eosGeneration.fetch_add(1);
+                eosGeneration = m_eosGeneration.fetch_add(1) + 1;
                 m_isEos = true;
             }
-            if (!completePausedTransitionAndHandleEos())
+            if (!completePausedTransitionAndHandleEos(eosGeneration))
             {
                 GstState currentState{GST_STATE(m_sink)};
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
-                if ((currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING) && !m_isSinkFlushOngoing &&
-                    !m_isServerFlushOngoing)
+                if ((currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING) &&
+                    m_eosGeneration.load() == eosGeneration && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
                 {
                     gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
                 }

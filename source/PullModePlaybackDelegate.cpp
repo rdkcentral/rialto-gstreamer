@@ -347,13 +347,17 @@ void PullModePlaybackDelegate::postAsyncStart()
 
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
 {
+    return completePausedTransitionAndHandleEos(m_eosGeneration.load());
+}
+
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
+{
     if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
     {
         return false;
     }
 
     const uint64_t transitionGeneration{m_transitionGeneration.load()};
-    const uint64_t eosGeneration{m_eosGeneration.load()};
     struct CallbackData
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
