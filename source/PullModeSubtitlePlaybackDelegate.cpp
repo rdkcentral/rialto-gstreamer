@@ -67,7 +67,13 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             }
             if (!completePausedTransitionAndHandleEos())
             {
-                handleEos();
+                GstState currentState{GST_STATE(m_sink)};
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                if ((currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING) && !m_isSinkFlushOngoing &&
+                    !m_isServerFlushOngoing)
+                {
+                    gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                }
             }
             gst_event_unref(event);
             return TRUE;
@@ -115,10 +121,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 m_attachFailed = true;
                 handleStateChanged(firebolt::rialto::PlaybackState::PAUSED);
-                if (GST_STATE_PENDING(m_sink) != GST_STATE_VOID_PENDING)
-                {
-                    postAsyncDone();
-                }
             }
             else
             {
@@ -380,6 +382,11 @@ void PullModeSubtitlePlaybackDelegate::handleEos()
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
+        if (!m_isTeardown && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+        {
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+            return;
+        }
     }
     PullModePlaybackDelegate::handleEos();
 }

@@ -908,6 +908,24 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
     }
 }
 
+void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [&]()
+        {
+            m_failedSubtitleSinks.erase(sink);
+            if (sourceId >= 0)
+            {
+                auto sourceIt = m_attachedSources.find(sourceId);
+                if (sourceIt != m_attachedSources.end())
+                {
+                    m_failedSubtitleSinks.erase(sourceIt->second.m_rialtoSink);
+                }
+            }
+        });
+    removeSource(sourceId);
+}
+
 void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
 {
     m_backendQueue->callInEventLoop(
