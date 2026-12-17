@@ -1838,6 +1838,112 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotOverwriteStreamCollectionSet
     gst_object_unref(audioSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldStartAudioVideoWhenExpectedSubtitleFailsToAttach)
+{
+    constexpr int32_t kAudioStreams{1}, kVideoStreams{1}, kSubtitleStreams{1};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kSubtitleStreams);
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t audioSourceId{attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO)};
+    bufferPullerWillBeCreated();
+    const int32_t videoSourceId{attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO)};
+
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> subtitleSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    auto &subtitleSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*subtitleSource)};
+    EXPECT_CALL(subtitleSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(subtitleSource.get()))).WillOnce(Return(false));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_FALSE(m_sut->attachSource(subtitleSource, subtitleSink, m_delegateMock));
+    EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
+
+    EXPECT_CALL(*m_delegateMock, postAsyncStart()).Times(2);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).WillOnce(Return(true));
+    m_sut->pause(audioSourceId);
+    m_sut->pause(videoSourceId);
+    serverTransitionedToPaused(2);
+
+    EXPECT_CALL(*m_delegateMock, postAsyncStart()).Times(2);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(DoAll(SetArgReferee<0>(true), Return(true)));
+    m_sut->play(audioSourceId);
+    m_sut->play(videoSourceId);
+    serverTransitionedToPlaying(2);
+    EXPECT_EQ(m_sut->getClientState(), ClientState::PLAYING);
+
+    for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldStartAudioVideoWhenSubtitleFailurePrecedesStreamCollection)
+{
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> subtitleSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    auto &subtitleSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*subtitleSource)};
+    EXPECT_CALL(subtitleSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(subtitleSource.get()))).WillOnce(Return(false));
+    EXPECT_FALSE(m_sut->attachSource(subtitleSource, subtitleSink, m_delegateMock));
+
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 1, 1);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    m_sut->sendAllSourcesAttachedIfPossible();
+    EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
+
+    for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})
+    {
+        gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+        gst_object_unref(sink);
+    }
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldWaitForRequiredAudioAttachmentBeforeStartup)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 0, 0);
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> source{std::make_unique<StrictMock<MediaSourceMock>>()};
+    auto &sourceMock{static_cast<StrictMock<MediaSourceMock> &>(*source)};
+    EXPECT_CALL(sourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::AUDIO));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(source.get()))).WillOnce(Return(false));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
+
+    EXPECT_FALSE(m_sut->attachSource(source, audioSink, m_delegateMock));
+    EXPECT_EQ(m_sut->getClientState(), ClientState::IDLE);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldWaitForRequiredVideoAttachmentBeforeStartup)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(0, 1, 0);
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> source{std::make_unique<StrictMock<MediaSourceMock>>()};
+    auto &sourceMock{static_cast<StrictMock<MediaSourceMock> &>(*source)};
+    EXPECT_CALL(sourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::VIDEO));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(source.get()))).WillOnce(Return(false));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
+
+    EXPECT_FALSE(m_sut->attachSource(source, videoSink, m_delegateMock));
+    EXPECT_EQ(m_sut->getClientState(), ClientState::IDLE);
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotSendAllSourcesAttachedWhenStopping)
 {
     expectCallInEventLoop();
