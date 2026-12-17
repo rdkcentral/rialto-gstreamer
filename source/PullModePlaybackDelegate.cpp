@@ -367,7 +367,8 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration};
+            const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                                       !data->delegate->m_isTeardown.load()};
             const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
             if (transitionValid && pausedValid)
             {
