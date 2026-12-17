@@ -62,9 +62,9 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached)
+        if (m_sourceAttached || m_sourceAttachFailed.load())
         {
-            GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
+            GST_INFO_OBJECT(m_sink, "Source already attached or attachment already failed. Skip calling attachSource");
             break;
         }
 
@@ -108,8 +108,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                 delegate->postAsyncDone();
                             }
                         },
-                        delegateRef,
-                        [](gpointer userData)
+                        delegateRef, [](gpointer userData)
                         { delete static_cast<std::shared_ptr<PullModeSubtitlePlaybackDelegate> *>(userData); });
                 }
             }
@@ -153,6 +152,18 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 
         break;
     }
+    case GST_EVENT_EOS:
+        if (m_sourceAttachFailed.load())
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isEos = true;
+            }
+            handleEos();
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CUSTOM_DOWNSTREAM:
     case GST_EVENT_CUSTOM_DOWNSTREAM_OOB:
     {
@@ -355,4 +366,24 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
     }
 
     return nullptr;
+}
+
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (m_sourceAttachFailed.load())
+    {
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
+    return PullModePlaybackDelegate::handleBuffer(buffer);
+}
+
+void PullModeSubtitlePlaybackDelegate::handleEos()
+{
+    if (m_sourceAttachFailed.load())
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_isEos = true;
+    }
+    PullModePlaybackDelegate::handleEos();
 }

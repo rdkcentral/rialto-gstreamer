@@ -124,6 +124,13 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemainPlayableWhenSubtitleAttachment
     setCaps(sink, caps);
 
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    for (uint32_t i = 0; i < 25; ++i)
+    {
+        EXPECT_EQ(GST_FLOW_OK,
+                  rialto_mse_base_sink_chain(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_buffer_new()));
+    }
+    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
     EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));

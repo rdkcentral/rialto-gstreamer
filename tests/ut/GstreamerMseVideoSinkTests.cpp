@@ -496,9 +496,7 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldGetFrameCountersProperty)
     counters.renderedFrames = 100u;
     counters.droppedFrames = 7u;
     counters.corruptedFrames = 3u;
-    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _, _, _, _))
-        .WillOnce(DoAll(SetArgReferee<1>(counters.renderedFrames), SetArgReferee<2>(counters.droppedFrames),
-                        SetArgReferee<3>(counters.corruptedFrames), SetArgReferee<4>(uint64_t{0}), Return(true)));
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _)).WillOnce(DoAll(SetArgReferee<1>(counters), Return(true)));
 
     GstStructure *frameCounters{nullptr};
     g_object_get(videoSink, "frame-counters", &frameCounters, nullptr);
@@ -544,7 +542,7 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldFailToGetFrameCountersPropertyWhenClien
     GstCaps *caps{createVideoCaps()};
     setCaps(videoSink, caps);
 
-    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _, _, _, _)).WillOnce(Return(false));
+    EXPECT_CALL(m_mediaPipelineMock, getFrameCounters(_, _)).WillOnce(Return(false));
 
     GstStructure *frameCounters{nullptr};
     g_object_get(videoSink, "frame-counters", &frameCounters, nullptr);
