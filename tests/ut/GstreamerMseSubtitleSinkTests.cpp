@@ -61,6 +61,7 @@ public:
     void stopPipelineWithoutSubtitleSource(GstElement *pipeline)
     {
         EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
+        EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(testing::AtLeast(0));
         EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
     }
 };
@@ -473,6 +474,8 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
 
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).Times(testing::AtLeast(0));
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(testing::AtLeast(0));
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
 
     GstBus *bus{gst_element_get_bus(pipeline)};
@@ -486,6 +489,14 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     gst_object_unref(bus);
 
     EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    GstMessage *eosMessage{getMessage(pipeline, GST_MESSAGE_EOS)};
+    EXPECT_NE(eosMessage, nullptr);
+    if (eosMessage)
+    {
+        gst_message_unref(eosMessage);
+    }
     stopPipelineWithoutSubtitleSource(pipeline);
     gst_object_unref(pipeline);
 }

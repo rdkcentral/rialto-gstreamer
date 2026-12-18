@@ -298,10 +298,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        if (m_sourceAttached)
-        {
-            client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
-        }
+        client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
@@ -364,12 +361,18 @@ bool PullModePlaybackDelegate::completePausedTransition()
         {
             auto &delegate = *static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData);
             GST_STATE_LOCK(element);
+            bool stateTransitionCompleted{false};
             if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                stateTransitionCompleted = true;
             }
             GST_STATE_UNLOCK(element);
             delegate->postAsyncDone();
+            if (stateTransitionCompleted)
+            {
+                delegate->handleEos();
+            }
         },
         delegateRef,
         [](gpointer userData) { delete static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData); });

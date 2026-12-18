@@ -63,6 +63,12 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         if (!m_sourceAttached)
         {
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink));
+            }
+            m_attachmentFailed = true;
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
