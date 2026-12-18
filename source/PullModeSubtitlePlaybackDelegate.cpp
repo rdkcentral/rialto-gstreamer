@@ -63,7 +63,18 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         if (!m_sourceAttached)
         {
-            handleEos();
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isEos = true;
+            }
+            if (!completePausedTransition())
+            {
+                GstState currentState{GST_STATE(m_sink)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                {
+                    handleEos();
+                }
+            }
             gst_event_unref(event);
             return TRUE;
         }
@@ -130,6 +141,11 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         {
             GST_ERROR_OBJECT(m_sink, "Failed to create SUBTITLE source");
             m_attachmentFailed = true;
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink));
+            }
             // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
             completePausedTransition();
         }

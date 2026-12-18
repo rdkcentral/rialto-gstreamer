@@ -51,6 +51,7 @@ public:
     {
         load(pipeline);
         EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+        EXPECT_CALL(m_mediaPipelineMock, pause()).Times(testing::AtLeast(0));
         EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
         allSourcesWillBeAttached();
         setCaps(sink, caps);
@@ -474,6 +475,17 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
 
+    GstBus *bus{gst_element_get_bus(pipeline)};
+    ASSERT_NE(bus, nullptr);
+    GstMessage *message{
+        gst_bus_timed_pop_filtered(bus, GST_SECOND,
+                                   static_cast<GstMessageType>(GST_MESSAGE_ASYNC_DONE | GST_MESSAGE_ERROR))};
+    ASSERT_NE(message, nullptr);
+    EXPECT_EQ(GST_MESSAGE_TYPE(message), GST_MESSAGE_ASYNC_DONE);
+    gst_message_unref(message);
+    gst_object_unref(bus);
+
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
     stopPipelineWithoutSubtitleSource(pipeline);
     gst_object_unref(pipeline);
 }

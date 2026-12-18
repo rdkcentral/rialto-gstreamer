@@ -300,7 +300,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
 
         if (m_sourceAttached)
         {
-            client->removeSource(m_sourceId);
+            client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
         }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
@@ -944,6 +944,19 @@ void PullModePlaybackDelegate::changePlaybackRate(GstEvent *event)
 
 void PullModePlaybackDelegate::startFlushing()
 {
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        GST_INFO_OBJECT(m_sink, "Skipping local flush synchronizer wait for unattached SUBTITLE source");
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        if (!m_isSinkFlushOngoing)
+        {
+            m_isSinkFlushOngoing = true;
+            m_segmentSet = false;
+            clearBuffersUnlocked();
+        }
+        return;
+    }
+
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
     if (client)
     {
