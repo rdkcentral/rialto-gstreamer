@@ -76,7 +76,6 @@ protected:
 
 private:
     void clearBuffersUnlocked();
-    void postAsyncDone();
     void copySegment(GstEvent *event);
     void setSegment();
     void changePlaybackRate(GstEvent *event);
@@ -93,6 +92,8 @@ private:
     void popSampleUnlocked();
 
 protected:
+    void postAsyncDone();
+    bool completePausedTransitionAndHandleEos(uint64_t eosGeneration);
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
@@ -107,6 +108,9 @@ protected:
     bool m_isServerFlushOngoing{false};
     bool m_isTimeResetOngoing{false};
     std::atomic<bool> m_isStateCommitNeeded{false};
+    std::atomic<bool> m_isTeardown{false};
+    std::atomic<uint64_t> m_transitionGeneration{0};
+    std::atomic<uint64_t> m_eosGeneration{0};
     mutable std::mutex m_sinkMutex{};
 
     std::condition_variable m_needDataCondVariable{};

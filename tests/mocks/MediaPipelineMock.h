@@ -20,6 +20,7 @@
 #define FIREBOLT_RIALTO_MEDIA_PIPELINE_MOCK_H_
 
 #include "IMediaPipeline.h"
+#include "MediaCommon.h"
 #include <gmock/gmock.h>
 
 namespace firebolt::rialto
