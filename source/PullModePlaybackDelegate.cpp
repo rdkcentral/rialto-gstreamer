@@ -388,6 +388,13 @@ bool PullModePlaybackDelegate::completePausedTransition()
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 data->delegate->postAsyncDone();
+                std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
+                if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
+                    !data->delegate->m_isServerFlushOngoing && !data->delegate->m_isTeardown.load())
+                {
+                    data->delegate->m_isEos = false;
+                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                }
             }
             GST_STATE_UNLOCK(element);
         },
@@ -397,7 +404,12 @@ bool PullModePlaybackDelegate::completePausedTransition()
 
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
 {
-    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    return completePausedTransitionAndHandleEos(m_eosGeneration.load());
+}
+
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
+{
+    if (GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED && GST_STATE(m_sink) != GST_STATE_PAUSED)
     {
         postAsyncDone();
         return false;
@@ -408,22 +420,44 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
         uint64_t transitionGeneration;
+        uint64_t eosGeneration;
     };
-    auto *callbackData = new CallbackData{shared_from_this(), transitionGeneration};
+    auto *callbackData = new CallbackData{shared_from_this(), transitionGeneration, eosGeneration};
     gst_element_call_async(
         m_sink,
         [](GstElement *element, gpointer userData)
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            const bool valid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
-                             !data->delegate->m_isTeardown.load() && GST_STATE(element) == GST_STATE_READY &&
-                             GST_STATE_NEXT(element) == GST_STATE_PAUSED};
-            if (valid)
+            const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                                       !data->delegate->m_isTeardown.load()};
+            const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration};
+            bool eosReady{false};
+            if (transitionValid)
             {
-                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-                data->delegate->postAsyncDone();
-                data->delegate->handleEos();
+                if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+                {
+                    gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                    if (data->delegate->m_isStateCommitNeeded.load())
+                    {
+                        data->delegate->postAsyncDone();
+                    }
+                    eosReady = true;
+                }
+                else if (GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING)
+                {
+                    eosReady = true;
+                }
+            }
+            if (eosReady && eosValid)
+            {
+                std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
+                if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
+                    !data->delegate->m_isServerFlushOngoing && !data->delegate->m_isTeardown.load())
+                {
+                    data->delegate->m_isEos = false;
+                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                }
             }
             GST_STATE_UNLOCK(element);
         },

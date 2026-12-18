@@ -72,13 +72,45 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     case GST_EVENT_EOS:
         if (m_attachmentFailed || !m_sourceAttached)
         {
+            const uint64_t eosGeneration = m_eosGeneration.fetch_add(1) + 1;
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
             }
-            if (!completePausedTransitionAndHandleEos())
+            bool transitionScheduled{false};
+            GST_STATE_LOCK(m_sink);
+            if (GST_STATE(m_sink) == GST_STATE_READY && GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
             {
-                handleEos();
+                gst_element_continue_state(m_sink, GST_STATE_CHANGE_SUCCESS);
+                if (m_isStateCommitNeeded.load())
+                {
+                    postAsyncDone();
+                }
+                transitionScheduled = true;
+            }
+            GST_STATE_UNLOCK(m_sink);
+
+            if (!transitionScheduled && !completePausedTransitionAndHandleEos(eosGeneration))
+            {
+                GstState currentState{GST_STATE(m_sink)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                {
+                    std::lock_guard<std::mutex> lock(m_sinkMutex);
+                    if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                    {
+                        m_isEos = false;
+                        gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                    }
+                }
+            }
+            if (transitionScheduled)
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                {
+                    m_isEos = false;
+                    gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                }
             }
             gst_event_unref(event);
             return TRUE;

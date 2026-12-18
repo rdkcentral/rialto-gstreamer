@@ -76,6 +76,7 @@ protected:
 
 protected:
     void postAsyncDone();
+    bool completePausedTransitionAndHandleEos(uint64_t eosGeneration);
     bool completePausedTransition();
     bool completePausedTransitionAndHandleEos();
 
@@ -112,6 +113,7 @@ protected:
     bool m_isTimeResetOngoing{false};
     std::atomic<bool> m_isStateCommitNeeded{false};
     std::atomic<uint64_t> m_transitionGeneration{0};
+    std::atomic<uint64_t> m_eosGeneration{0};
     std::atomic<bool> m_isTeardown{false};
     mutable std::mutex m_sinkMutex{};
 
