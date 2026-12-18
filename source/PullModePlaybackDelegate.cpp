@@ -300,6 +300,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             return GST_STATE_CHANGE_FAILURE;
         }
 
+        m_isTeardown = true;
         client->setStopping(true);
 
         if (m_isStateCommitNeeded)
@@ -308,14 +309,15 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        if (m_sourceAttached)
-        {
-            client->removeSource(m_sourceId);
-        }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
+            if (m_sourceAttached)
+            {
+                client->removeSource(m_sourceId);
+            }
             clearBuffersUnlocked();
             m_sourceAttached = false;
+            m_sourceId = -1;
         }
         break;
     case GST_STATE_CHANGE_READY_TO_NULL:

@@ -133,14 +133,17 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 GST_INFO_OBJECT(m_sink, "Deferring SUBTITLE attachment until client is available");
                 break;
             }
+            std::lock_guard<std::mutex> attachmentLock(m_sinkMutex);
+            if (m_isTeardown || m_sourceAttached)
+            {
+                break;
+            }
             if (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
                                       PullModePlaybackDelegate::shared_from_this()))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 m_attachmentFailed = true;
-                m_sourceAttached = false;
                 {
-                    std::lock_guard<std::mutex> stateLock(m_sinkMutex);
                     std::lock_guard<std::mutex> lock(m_mutex);
                     m_isMuteQueued = false;
                     m_isTextTrackIdentifierQueued = false;

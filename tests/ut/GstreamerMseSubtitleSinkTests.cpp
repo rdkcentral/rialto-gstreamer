@@ -462,8 +462,10 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCancelPendingEosTransitionWhenFlushS
 
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    GST_STATE_LOCK(sink);
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+    GST_STATE_UNLOCK(sink);
 
     GstState currentState{GST_STATE_NULL};
     GstState pendingState{GST_STATE_VOID_PENDING};
