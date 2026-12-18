@@ -371,7 +371,11 @@ bool PullModePlaybackDelegate::completePausedTransition()
             delegate->postAsyncDone();
             if (stateTransitionCompleted)
             {
-                delegate->handleEos();
+                std::lock_guard<std::mutex> lock(delegate->m_sinkMutex);
+                if (delegate->m_isEos)
+                {
+                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                }
             }
         },
         delegateRef,
