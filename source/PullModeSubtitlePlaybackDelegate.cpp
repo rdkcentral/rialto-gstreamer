@@ -117,6 +117,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 m_attachmentFailed = true;
                 m_sourceAttached = false;
                 {
+                    std::lock_guard<std::mutex> stateLock(m_sinkMutex);
                     std::lock_guard<std::mutex> lock(m_mutex);
                     m_isMuteQueued = false;
                     m_isTextTrackIdentifierQueued = false;

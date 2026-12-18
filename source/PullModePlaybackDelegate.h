@@ -111,6 +111,8 @@ protected:
     bool m_isServerFlushOngoing{false};
     bool m_isTimeResetOngoing{false};
     std::atomic<bool> m_isStateCommitNeeded{false};
+    std::atomic<uint64_t> m_transitionGeneration{0};
+    std::atomic<bool> m_isTeardown{false};
     mutable std::mutex m_sinkMutex{};
 
     std::condition_variable m_needDataCondVariable{};
