@@ -345,11 +345,6 @@ void PullModePlaybackDelegate::postAsyncStart()
     gst_element_post_message(GST_ELEMENT_CAST(m_sink), gst_message_new_async_start(GST_OBJECT(m_sink)));
 }
 
-bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
-{
-    return completePausedTransitionAndHandleEos(m_eosGeneration.load());
-}
-
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
 {
     if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
