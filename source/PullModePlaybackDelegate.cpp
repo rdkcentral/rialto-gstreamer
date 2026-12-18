@@ -957,6 +957,7 @@ void PullModePlaybackDelegate::startFlushing()
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         if (!m_isSinkFlushOngoing)
         {
+            m_isEos = false;
             m_isSinkFlushOngoing = true;
             m_segmentSet = false;
             clearBuffersUnlocked();

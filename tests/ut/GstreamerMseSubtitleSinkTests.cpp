@@ -505,7 +505,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     gst_message_unref(message);
     gst_object_unref(bus);
 
-    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
+    GstMessage *errorMessage{getMessage(pipeline, GST_MESSAGE_ERROR)};
+    EXPECT_EQ(errorMessage, nullptr);
+    if (errorMessage)
+    {
+        gst_message_unref(errorMessage);
+    }
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
     GstMessage *eosMessage{getMessage(pipeline, GST_MESSAGE_EOS)};
