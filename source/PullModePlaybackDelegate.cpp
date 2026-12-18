@@ -119,7 +119,7 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 void PullModePlaybackDelegate::handleEos()
 {
     GstState currentState = GST_STATE(m_sink);
-    if ((currentState != GST_STATE_PAUSED) && (currentState != GST_STATE_PLAYING))
+    if ((currentState != GST_STATE_PAUSED) && (currentState != GST_STATE_PLAYING) && m_sourceAttached)
     {
         GST_ERROR_OBJECT(m_sink, "Sink cannot post a EOS message in state '%s', posting an error instead",
                          gst_element_state_get_name(currentState));
@@ -135,6 +135,14 @@ void PullModePlaybackDelegate::handleEos()
         if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
         {
             gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+
+            GstObject *parentObject{gst_object_get_parent(GST_OBJECT_CAST(m_sink))};
+            if (parentObject)
+            {
+                GstElement *parent{GST_ELEMENT_CAST(parentObject)};
+                gst_element_post_message(parent, gst_message_new_eos(GST_OBJECT_CAST(parent)));
+                gst_object_unref(parentObject);
+            }
         }
         else
         {
@@ -218,6 +226,8 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_transitionGeneration.fetch_add(1);
+        m_isTeardown = false;
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -290,6 +300,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             return GST_STATE_CHANGE_FAILURE;
         }
 
+        m_isTeardown = true;
         client->setStopping(true);
 
         if (m_isStateCommitNeeded)
@@ -298,11 +309,15 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId);
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
+            if (m_sourceAttached)
+            {
+                client->removeSource(m_sourceId);
+            }
             clearBuffersUnlocked();
             m_sourceAttached = false;
+            m_sourceId = -1;
         }
         break;
     case GST_STATE_CHANGE_READY_TO_NULL:
@@ -345,6 +360,98 @@ void PullModePlaybackDelegate::postAsyncDone()
 {
     m_isStateCommitNeeded = false;
     gst_element_post_message(m_sink, gst_message_new_async_done(GST_OBJECT_CAST(m_sink), GST_CLOCK_TIME_NONE));
+}
+
+bool PullModePlaybackDelegate::completePausedTransition()
+{
+    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    {
+        postAsyncDone();
+        return false;
+    }
+
+    const uint64_t transitionGeneration{m_transitionGeneration.load()};
+    struct CallbackData
+    {
+        std::shared_ptr<PullModePlaybackDelegate> delegate;
+        uint64_t transitionGeneration;
+    };
+    auto *callbackData = new CallbackData{shared_from_this(), transitionGeneration};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto *data = static_cast<CallbackData *>(userData);
+            GST_STATE_LOCK(element);
+            const bool valid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                             !data->delegate->m_isTeardown.load() && GST_STATE(element) == GST_STATE_READY &&
+                             GST_STATE_NEXT(element) == GST_STATE_PAUSED};
+            if (valid)
+            {
+                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                data->delegate->postAsyncDone();
+            }
+            GST_STATE_UNLOCK(element);
+        },
+        callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
+    return true;
+}
+
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
+{
+    return completePausedTransitionAndHandleEos(m_eosGeneration.load());
+}
+
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
+{
+    if (GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED && GST_STATE(m_sink) != GST_STATE_PAUSED)
+    {
+        postAsyncDone();
+        return false;
+    }
+
+    const uint64_t transitionGeneration{m_transitionGeneration.load()};
+    struct CallbackData
+    {
+        std::shared_ptr<PullModePlaybackDelegate> delegate;
+        uint64_t transitionGeneration;
+        uint64_t eosGeneration;
+    };
+    auto *callbackData = new CallbackData{shared_from_this(), transitionGeneration, eosGeneration};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto *data = static_cast<CallbackData *>(userData);
+            GST_STATE_LOCK(element);
+            const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                                       !data->delegate->m_isTeardown.load()};
+            const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration};
+            if (transitionValid && eosValid)
+            {
+                std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
+                if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
+                    !data->delegate->m_isServerFlushOngoing && !data->delegate->m_isTeardown.load())
+                {
+                    if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+                    {
+                        gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                        if (data->delegate->m_isStateCommitNeeded.load())
+                        {
+                            data->delegate->postAsyncDone();
+                        }
+                    }
+                    if (GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING)
+                    {
+                        data->delegate->m_isEos = false;
+                        gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                    }
+                }
+            }
+            GST_STATE_UNLOCK(element);
+        },
+        callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
+    return true;
 }
 
 void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *value)
@@ -738,13 +845,22 @@ gboolean PullModePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, G
     }
     case GST_EVENT_EOS:
     {
-        std::lock_guard<std::mutex> lock(m_sinkMutex);
-        m_isEos = true;
-        m_parkedPullWakeup.wake();
+        bool sourceAttached;
+        {
+            std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_isEos = true;
+            m_parkedPullWakeup.wake();
+            sourceAttached = m_sourceAttached;
+        }
+
         std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-        if (client)
+        if (sourceAttached && client)
         {
             client->getFlushAndDataSynchronizer().notifyDataReceived(m_sourceId);
+        }
+        if (!sourceAttached)
+        {
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
         }
         break;
     }
@@ -924,6 +1040,7 @@ void PullModePlaybackDelegate::startFlushing()
     if (!m_isSinkFlushOngoing)
     {
         GST_INFO_OBJECT(m_sink, "Starting flushing");
+        m_eosGeneration.fetch_add(1);
         if (m_isEos)
         {
             GST_DEBUG_OBJECT(m_sink, "Flush will clear EOS state.");
@@ -968,6 +1085,14 @@ void PullModePlaybackDelegate::flushServer(bool resetTime)
 
 GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
 {
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        std::unique_lock lock{m_sinkMutex};
+        const bool isFlushing = m_isSinkFlushOngoing;
+        gst_buffer_unref(buffer);
+        return isFlushing ? GST_FLOW_FLUSHING : GST_FLOW_OK;
+    }
+
     constexpr size_t kMaxInternalBuffersQueueSize = 24;
     GST_LOG_OBJECT(m_sink, "Handling buffer %p with PTS %" GST_TIME_FORMAT, buffer,
                    GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));

@@ -33,11 +33,32 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        if (m_attachmentFailed)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
+        if (!m_sourceAttached)
+        {
+            postAsyncStart();
+            return GST_STATE_CHANGE_ASYNC;
+        }
     }
+    case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+        if (m_attachmentFailed || !m_sourceAttached)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
+    case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
+        if (m_attachmentFailed || !m_sourceAttached)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     default:
         break;
     }
@@ -48,10 +69,53 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+        if (m_attachmentFailed || !m_sourceAttached)
+        {
+            const uint64_t eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isEos = true;
+            }
+            if (!completePausedTransitionAndHandleEos(eosGeneration))
+            {
+                GstState currentState{GST_STATE(m_sink)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                {
+                    std::lock_guard<std::mutex> lock(m_sinkMutex);
+                    if (m_isEos && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                    {
+                        m_isEos = false;
+                        gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                    }
+                }
+            }
+            else
+            {
+                GstState currentState{GST_STATE(m_sink)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                {
+                    std::lock_guard<std::mutex> lock(m_sinkMutex);
+                    if (m_isEos && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                    {
+                        m_isEos = false;
+                        gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                    }
+                }
+            }
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
+        if (m_attachmentFailed)
+        {
+            GST_INFO_OBJECT(m_sink, "Subtitle attachment already failed. Skip calling attachSource");
+            break;
+        }
         if (m_sourceAttached)
         {
             GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
@@ -64,10 +128,28 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         if (subtitleSource)
         {
             std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-            if ((!client) || (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
-                                                    PullModePlaybackDelegate::shared_from_this())))
+            if (!client)
+            {
+                GST_INFO_OBJECT(m_sink, "Deferring SUBTITLE attachment until client is available");
+                break;
+            }
+            std::lock_guard<std::mutex> attachmentLock(m_sinkMutex);
+            if (m_isTeardown || m_sourceAttached)
+            {
+                break;
+            }
+            if (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
+                                      PullModePlaybackDelegate::shared_from_this()))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                m_attachmentFailed = true;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    m_isMuteQueued = false;
+                    m_isTextTrackIdentifierQueued = false;
+                    m_queuedOffset.reset();
+                }
+                completePausedTransition();
             }
             else
             {
@@ -154,7 +236,7 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     {
     case Property::Mute:
     {
-        if (!client)
+        if (!client || !m_sourceAttached)
         {
             g_value_set_boolean(value, m_isMuted);
             return;
@@ -166,7 +248,7 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     {
         {
             std::unique_lock lock{m_mutex};
-            if (!client)
+            if (!client || !m_sourceAttached)
             {
                 g_value_set_string(value, m_textTrackIdentifier.c_str());
                 return;
