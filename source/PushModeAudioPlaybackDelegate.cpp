@@ -25,11 +25,18 @@
 
 #define GST_CAT_DEFAULT rialtoGStreamerCat
 
+namespace
+{
+// The platform gives this thread its real-time priority by name, so the name must match the platform configuration.
+constexpr const char *kWebAudioEventLoopThreadName{"rlt-gst-wa"};
+} // namespace
+
 PushModeAudioPlaybackDelegate::PushModeAudioPlaybackDelegate(GstElement *sink)
     : m_sink{sink}, m_rialtoControlClient{std::make_unique<firebolt::rialto::client::ControlBackend>()},
       m_webAudioClient{
           std::make_shared<GStreamerWebAudioPlayerClient>(std::make_unique<firebolt::rialto::client::WebAudioClientBackend>(),
-                                                          std::make_unique<rialto::MessageQueue>(), *this,
+                                                          std::make_unique<rialto::MessageQueue>(kWebAudioEventLoopThreadName),
+                                                          *this,
                                                           ITimerFactory::getFactory())}
 {
 }

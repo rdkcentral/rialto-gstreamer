@@ -22,9 +22,18 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <pthread.h>
+#include <string>
 
 namespace
 {
+std::string getCurrentThreadName()
+{
+    char name[16]{};
+    pthread_getname_np(pthread_self(), name, sizeof(name));
+    return std::string{name};
+}
+
 class TestMessage : public Message
 {
 public:
@@ -64,6 +73,26 @@ TEST_F(MessageQueueTests, ShouldSkipStartingTwice)
 {
     m_sut.start();
     m_sut.start();
+}
+
+TEST_F(MessageQueueTests, ShouldNameTheEventLoopThread)
+{
+    const std::string kThreadName{"test-queue"};
+    const std::string kCallerThreadName{getCurrentThreadName()};
+    std::string threadName;
+    rialto::MessageQueue sut{kThreadName};
+    sut.start();
+    EXPECT_TRUE(sut.callInEventLoop([&]() { threadName = getCurrentThreadName(); }));
+    EXPECT_EQ(kThreadName, threadName);
+    EXPECT_EQ(kCallerThreadName, getCurrentThreadName());
+}
+
+TEST_F(MessageQueueTests, ShouldNotChangeThreadNameWhenNoNameIsGiven)
+{
+    std::string threadName;
+    m_sut.start();
+    EXPECT_TRUE(m_sut.callInEventLoop([&]() { threadName = getCurrentThreadName(); }));
+    EXPECT_EQ(getCurrentThreadName(), threadName);
 }
 
 TEST_F(MessageQueueTests, ShouldFailToPostMessageWhenNotRunning)
