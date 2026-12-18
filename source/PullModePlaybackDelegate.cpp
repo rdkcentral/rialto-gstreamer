@@ -388,13 +388,6 @@ bool PullModePlaybackDelegate::completePausedTransition()
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 data->delegate->postAsyncDone();
-                std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
-                if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
-                    !data->delegate->m_isServerFlushOngoing && !data->delegate->m_isTeardown.load())
-                {
-                    data->delegate->m_isEos = false;
-                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
-                }
             }
             GST_STATE_UNLOCK(element);
         },

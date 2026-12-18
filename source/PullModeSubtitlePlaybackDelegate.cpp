@@ -77,39 +77,30 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
             }
-            bool transitionScheduled{false};
-            GST_STATE_LOCK(m_sink);
-            if (GST_STATE(m_sink) == GST_STATE_READY && GST_STATE_NEXT(m_sink) == GST_STATE_PAUSED)
-            {
-                gst_element_continue_state(m_sink, GST_STATE_CHANGE_SUCCESS);
-                if (m_isStateCommitNeeded.load())
-                {
-                    postAsyncDone();
-                }
-                transitionScheduled = true;
-            }
-            GST_STATE_UNLOCK(m_sink);
-
-            if (!transitionScheduled && !completePausedTransitionAndHandleEos(eosGeneration))
+            if (!completePausedTransitionAndHandleEos(eosGeneration))
             {
                 GstState currentState{GST_STATE(m_sink)};
                 if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
                 {
                     std::lock_guard<std::mutex> lock(m_sinkMutex);
-                    if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                    if (m_isEos && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
                     {
                         m_isEos = false;
                         gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
                     }
                 }
             }
-            if (transitionScheduled)
+            else
             {
-                std::lock_guard<std::mutex> lock(m_sinkMutex);
-                if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                GstState currentState{GST_STATE(m_sink)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
                 {
-                    m_isEos = false;
-                    gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                    std::lock_guard<std::mutex> lock(m_sinkMutex);
+                    if (m_isEos && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                    {
+                        m_isEos = false;
+                        gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+                    }
                 }
             }
             gst_event_unref(event);

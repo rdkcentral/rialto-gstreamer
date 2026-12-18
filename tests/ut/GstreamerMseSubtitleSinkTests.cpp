@@ -430,6 +430,8 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
 
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    GstBus *bus{gst_element_get_bus(pipeline)};
+    ASSERT_NE(bus, nullptr);
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
 
     GstState currentState{GST_STATE_NULL};
@@ -437,11 +439,6 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     EXPECT_EQ(GST_STATE_PAUSED, currentState);
     EXPECT_EQ(GST_STATE_PENDING(pipeline), GST_STATE_VOID_PENDING);
 
-    ASSERT_NE(sink->priv->m_delegate, nullptr);
-    sink->priv->m_delegate->handleEos();
-
-    GstBus *bus{gst_element_get_bus(pipeline)};
-    ASSERT_NE(bus, nullptr);
     GstMessage *message{
         gst_bus_timed_pop_filtered(bus, GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR))};
     ASSERT_NE(message, nullptr);
