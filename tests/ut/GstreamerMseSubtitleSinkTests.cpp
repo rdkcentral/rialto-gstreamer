@@ -455,6 +455,26 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldCancelPendingEosTransitionWhenFlushStarts)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+
+    GstState currentState{GST_STATE_NULL};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_get_state(pipeline, &currentState, &pendingState, 100 * GST_MSECOND));
+    EXPECT_EQ(GST_STATE_READY, currentState);
+    EXPECT_EQ(GST_STATE_PAUSED, pendingState);
+
+    stopPipelineWithoutSubtitleSource(pipeline);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldDiscardSubtitleBufferDuringPreAttachmentFlush)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();

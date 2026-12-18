@@ -425,31 +425,25 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
             const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
                                        !data->delegate->m_isTeardown.load()};
             const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration};
-            bool eosReady{false};
-            if (transitionValid)
-            {
-                if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
-                {
-                    gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-                    if (data->delegate->m_isStateCommitNeeded.load())
-                    {
-                        data->delegate->postAsyncDone();
-                    }
-                    eosReady = true;
-                }
-                else if (GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING)
-                {
-                    eosReady = true;
-                }
-            }
-            if (eosReady && eosValid)
+            if (transitionValid && eosValid)
             {
                 std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
                 if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
                     !data->delegate->m_isServerFlushOngoing && !data->delegate->m_isTeardown.load())
                 {
-                    data->delegate->m_isEos = false;
-                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                    if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+                    {
+                        gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                        if (data->delegate->m_isStateCommitNeeded.load())
+                        {
+                            data->delegate->postAsyncDone();
+                        }
+                    }
+                    if (GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING)
+                    {
+                        data->delegate->m_isEos = false;
+                        gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                    }
                 }
             }
             GST_STATE_UNLOCK(element);
@@ -1044,6 +1038,7 @@ void PullModePlaybackDelegate::startFlushing()
     if (!m_isSinkFlushOngoing)
     {
         GST_INFO_OBJECT(m_sink, "Starting flushing");
+        m_eosGeneration.fetch_add(1);
         if (m_isEos)
         {
             GST_DEBUG_OBJECT(m_sink, "Flush will clear EOS state.");
