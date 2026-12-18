@@ -439,6 +439,10 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     EXPECT_EQ(GST_STATE_PAUSED, currentState);
     EXPECT_EQ(GST_STATE_PENDING(pipeline), GST_STATE_VOID_PENDING);
 
+    const GstStateChangeReturn playingResult{gst_element_set_state(pipeline, GST_STATE_PLAYING)};
+    EXPECT_TRUE(playingResult == GST_STATE_CHANGE_SUCCESS || playingResult == GST_STATE_CHANGE_ASYNC);
+    EXPECT_NE(GST_STATE_CHANGE_FAILURE, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+
     GstMessage *message{
         gst_bus_timed_pop_filtered(bus, GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR))};
     ASSERT_NE(message, nullptr);
