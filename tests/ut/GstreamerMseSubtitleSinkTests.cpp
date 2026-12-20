@@ -189,7 +189,9 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldReattachSubtitleSourceAfterSuccessfu
 
     const int32_t kSecondSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
     allSourcesWillBeAttached();
-    setCaps(sink, gst_caps_ref(caps));
+    GstCaps *reattachCaps{createDefaultCaps()};
+    setCaps(sink, reattachCaps);
+    gst_caps_unref(reattachCaps);
 
     setNullState(pipeline, kSecondSourceId);
     gst_caps_unref(caps);
