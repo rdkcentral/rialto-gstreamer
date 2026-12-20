@@ -118,43 +118,13 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 
 void PullModePlaybackDelegate::handleEos()
 {
-    if (m_isStateCommitNeeded.load())
+    uint64_t eosGeneration{0};
     {
-        uint64_t eosGeneration{0};
-        {
-            std::lock_guard<std::mutex> lock(m_sinkMutex);
-            eosGeneration = m_eosGeneration.fetch_add(1) + 1;
-            m_isEos = true;
-        }
-        completePausedTransitionAndHandleEos(eosGeneration);
-        return;
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+        m_isEos = true;
     }
-
-    GST_STATE_LOCK(m_sink);
-    GstState currentState = GST_STATE(m_sink);
-    if ((currentState != GST_STATE_PAUSED) && (currentState != GST_STATE_PLAYING))
-    {
-        GST_ERROR_OBJECT(m_sink, "Sink cannot post a EOS message in state '%s', posting an error instead",
-                         gst_element_state_get_name(currentState));
-
-        const char *errMessage = "Rialto sinks received EOS in non-playing state";
-        GError *gError{g_error_new_literal(GST_STREAM_ERROR, 0, errMessage)};
-        gst_element_post_message(m_sink, gst_message_new_error(GST_OBJECT_CAST(m_sink), gError, errMessage));
-        g_error_free(gError);
-    }
-    else
-    {
-        std::unique_lock lock{m_sinkMutex};
-        if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
-        {
-            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
-        }
-        else
-        {
-            GST_WARNING_OBJECT(m_sink, "Skip sending eos message - flush is ongoing...");
-        }
-    }
-    GST_STATE_UNLOCK(m_sink);
+    completePausedTransitionAndHandleEos(eosGeneration);
 }
 
 void PullModePlaybackDelegate::handleFlushCompleted()
@@ -401,8 +371,10 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
             const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
             if (transitionValid && pausedValid && data->delegate->m_isStateCommitNeeded.load())
             {
+                data->delegate->m_isStateCommitNeeded = false;
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-                data->delegate->postAsyncDone();
+                gst_element_post_message(element,
+                                         gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
             }
             const GstState currentState{GST_STATE(element)};
             if (eosValid && (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING))
