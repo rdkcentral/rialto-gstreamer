@@ -115,6 +115,7 @@ protected:
     std::atomic<uint64_t> m_eosGeneration{0};
     std::atomic<bool> m_isTeardown{false};
     mutable std::mutex m_sinkMutex{};
+    mutable std::mutex m_eosPublishMutex{};
     mutable std::mutex m_attachmentMutex{};
     mutable std::mutex m_propertyMutex{};
 
