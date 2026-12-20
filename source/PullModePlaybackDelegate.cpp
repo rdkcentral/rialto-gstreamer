@@ -1038,12 +1038,12 @@ void PullModePlaybackDelegate::changePlaybackRate(GstEvent *event)
 
 void PullModePlaybackDelegate::startFlushing()
 {
-    std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
     if (client)
     {
         client->getFlushAndDataSynchronizer().waitIfRequired(m_sourceId);
     }
+    std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
     std::lock_guard<std::mutex> lock(m_sinkMutex);
     if (!m_isSinkFlushOngoing)
     {
