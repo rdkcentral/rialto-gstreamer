@@ -118,7 +118,7 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 
 void PullModePlaybackDelegate::handleEos()
 {
-    if (!m_pauseNotificationPending.load())
+    if (!m_pauseNotificationPending.load() && !m_isPlaybackStateCommitted.load())
     {
         return;
     }
@@ -184,6 +184,11 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
                     gst_element_post_message(element, gst_message_new_state_changed(GST_OBJECT_CAST(element), current,
                                                                                     next, pending));
                     completed = true;
+                    if (data->state == firebolt::rialto::PlaybackState::PAUSED ||
+                        data->state == firebolt::rialto::PlaybackState::PLAYING)
+                    {
+                        data->delegate->m_isPlaybackStateCommitted = true;
+                    }
                     if (data->state == firebolt::rialto::PlaybackState::PAUSED)
                     {
                         data->delegate->m_pauseNotificationPending = false;
@@ -1165,6 +1170,7 @@ bool PullModePlaybackDelegate::isReadyToSendData() const
 
 void PullModePlaybackDelegate::lostState()
 {
+    m_isPlaybackStateCommitted = false;
     m_pauseNotificationPending = false;
     m_transitionGeneration.fetch_add(1);
     m_isStateCommitNeeded = true;
