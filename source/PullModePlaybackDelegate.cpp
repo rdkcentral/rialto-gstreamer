@@ -126,6 +126,10 @@ void PullModePlaybackDelegate::handleEos()
     uint64_t eosGeneration{0};
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
+        if (m_isSinkFlushOngoing || m_isServerFlushOngoing || m_isTeardown.load())
+        {
+            return;
+        }
         eosGeneration = m_eosGeneration.fetch_add(1) + 1;
         m_isEos = true;
     }
