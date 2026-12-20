@@ -349,7 +349,8 @@ void PullModePlaybackDelegate::postAsyncDone()
 
 bool PullModePlaybackDelegate::completePausedTransition()
 {
-    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    if (!m_isStateCommitNeeded ||
+        (GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED && GST_STATE_NEXT(m_sink) != GST_STATE_PLAYING))
     {
         return false;
     }
@@ -362,7 +363,8 @@ bool PullModePlaybackDelegate::completePausedTransition()
             auto &delegate = *static_cast<std::shared_ptr<PullModePlaybackDelegate> *>(userData);
             GST_STATE_LOCK(element);
             bool stateTransitionCompleted{false};
-            if (GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED)
+            if (GST_STATE(element) == GST_STATE_READY &&
+                (GST_STATE_NEXT(element) == GST_STATE_PAUSED || GST_STATE_NEXT(element) == GST_STATE_PLAYING))
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 stateTransitionCompleted = true;

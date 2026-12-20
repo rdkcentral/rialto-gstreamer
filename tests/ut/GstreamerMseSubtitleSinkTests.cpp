@@ -490,6 +490,28 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedTransitionWhenSubtitle
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePlayingTransitionWhenSubtitleAttachmentIsRejected)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).Times(testing::AtLeast(0));
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    GstCaps *caps{gst_caps_new_empty_simple("application/x-unsupported-subtitle")};
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_caps(caps)));
+
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    GstState currentState{GST_STATE_NULL};
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PLAYING, currentState);
+
+    stopPipelineWithoutSubtitleSource(pipeline);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotPostEosWhenAttachmentFailsWithoutEos)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
