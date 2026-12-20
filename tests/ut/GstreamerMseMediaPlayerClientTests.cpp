@@ -694,25 +694,28 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
         .WillRepeatedly(DoAll(SetArgReferee<1>(expected.renderedFrames), SetArgReferee<2>(expected.droppedFrames),
                               SetArgReferee<3>(expected.corruptedFrames), Return(true)));
 
-    std::promise<void> start;
-    const auto ready = start.get_future().share();
-    const auto query = [&]()
+    std::atomic<bool> start{false};
+    std::atomic<bool> firstQueryResult{false};
+    std::atomic<bool> secondQueryResult{false};
+    const auto query = [&](std::atomic<bool> &result)
     {
-        ready.wait();
+        while (!start.load())
+            std::this_thread::yield();
         bool success{true};
         for (unsigned i = 0; i < kIterations; ++i)
         {
             firebolt::rialto::VideoFrameCounters actual{};
-            const auto result = m_sut->getFrameCounters(sourceId, actual);
-            success &= result && actual.renderedFrames == expected.renderedFrames &&
+            const auto queryResult = m_sut->getFrameCounters(sourceId, actual);
+            success &= queryResult && actual.renderedFrames == expected.renderedFrames &&
                        actual.droppedFrames == expected.droppedFrames &&
                        actual.corruptedFrames == expected.corruptedFrames;
         }
-        return success;
+        result.store(success);
     };
     const auto push = [&](unsigned offset)
     {
-        ready.wait();
+        while (!start.load())
+            std::this_thread::yield();
         for (unsigned i = offset; i < offset + kIterations; ++i)
         {
             firebolt::rialto::MetricEvent event{firebolt::rialto::MetricType::AUDIO_FRAME_DROP,
@@ -726,15 +729,17 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
             m_sut->notifyMetric(event);
         }
     };
-    auto firstQuery = std::async(std::launch::async, query);
-    auto secondQuery = std::async(std::launch::async, query);
-    auto firstPush = std::async(std::launch::async, push, 0u);
-    auto secondPush = std::async(std::launch::async, push, kIterations);
-    start.set_value();
-    EXPECT_TRUE(firstQuery.get());
-    EXPECT_TRUE(secondQuery.get());
-    firstPush.get();
-    secondPush.get();
+    std::thread firstQuery{query, std::ref(firstQueryResult)};
+    std::thread secondQuery{query, std::ref(secondQueryResult)};
+    std::thread firstPush{push, 0u};
+    std::thread secondPush{push, kIterations};
+    start.store(true);
+    firstQuery.join();
+    secondQuery.join();
+    firstPush.join();
+    secondPush.join();
+    EXPECT_TRUE(firstQueryResult.load());
+    EXPECT_TRUE(secondQueryResult.load());
 
     GstBus *bus = gst_element_get_bus(pipeline);
     std::unordered_set<guint64> receivedCounts;
