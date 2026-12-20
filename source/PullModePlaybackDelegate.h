@@ -113,6 +113,7 @@ protected:
     std::atomic<bool> m_isTeardown{false};
     std::atomic<uint64_t> m_transitionGeneration{0};
     std::atomic<uint64_t> m_eosGeneration{0};
+    uint64_t m_publishedEosGeneration{0};
     mutable std::mutex m_sinkMutex{};
     mutable std::mutex m_eosPublishMutex{};
 
