@@ -394,6 +394,9 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
     allSourcesWillBeAttached();
 
     GstCaps *caps{createDefaultCaps()};
+    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSourceId, kOffset)).Times(2).WillRepeatedly(Return(true));
+    GstStructure *queuedStructure{gst_structure_new("set-pts-offset", "pts-offset", G_TYPE_UINT64, kOffset, nullptr)};
+    gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, queuedStructure));
     setCaps(sink, caps);
 
     sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
@@ -404,8 +407,6 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_segment(segment)));
 
     gst_segment_free(segment);
-
-    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSourceId, kOffset)).WillOnce(Return(true));
 
     GstStructure *structure{gst_structure_new("set-pts-offset", "pts-offset", G_TYPE_UINT64, kOffset, nullptr)};
     gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, structure));
@@ -437,12 +438,15 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailu
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_stop(TRUE)));
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_caps(replacementCaps)));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
     ASSERT_NE(sink->priv->m_delegate, nullptr);
     sink->priv->m_delegate->handleEos();
 
     const GstStateChangeReturn playReturn{gst_element_set_state(pipeline, GST_STATE_PLAYING)};
     EXPECT_TRUE(playReturn == GST_STATE_CHANGE_SUCCESS || playReturn == GST_STATE_CHANGE_ASYNC);
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
 
     setNullState(pipeline, -1);
 
