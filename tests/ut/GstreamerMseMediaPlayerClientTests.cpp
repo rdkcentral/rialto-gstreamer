@@ -2850,6 +2850,40 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAttachSubtitleSource)
     gst_object_unref(sink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldCountFailedSubtitleAttachmentsBySink)
+{
+    constexpr int32_t kVideoStreams{0};
+    constexpr int32_t kAudioStreams{0};
+    constexpr int32_t kTextStreams{2};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kTextStreams);
+
+    RialtoMSEBaseSink *firstSubtitleSink = createSubtitleSink();
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
+            std::make_unique<StrictMock<MediaSourceMock>>()};
+        StrictMock<MediaSourceMock> &mediaSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*mediaSource)};
+        EXPECT_CALL(mediaSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+        EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(false));
+        EXPECT_FALSE(m_sut->attachSource(mediaSource, firstSubtitleSink, m_delegateMock));
+    }
+
+    RialtoMSEBaseSink *secondSubtitleSink = createSubtitleSink();
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> mediaSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    StrictMock<MediaSourceMock> &mediaSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*mediaSource)};
+    EXPECT_CALL(mediaSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(false));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_FALSE(m_sut->attachSource(mediaSource, secondSubtitleSink, m_delegateMock));
+
+    gst_element_set_state(GST_ELEMENT_CAST(firstSubtitleSink), GST_STATE_NULL);
+    gst_element_set_state(GST_ELEMENT_CAST(secondSubtitleSink), GST_STATE_NULL);
+    gst_object_unref(firstSubtitleSink);
+    gst_object_unref(secondSubtitleSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAttachAllSources)
 {
     constexpr int32_t kVideoStreams{1};

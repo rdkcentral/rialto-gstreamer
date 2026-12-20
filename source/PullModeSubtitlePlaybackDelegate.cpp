@@ -96,7 +96,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                         {
                             auto *data = static_cast<CallbackData *>(userData);
                             GST_STATE_LOCK(element);
-                            if (data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                            if (!data->delegate->m_isTeardown.load() &&
+                                data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
                                 GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED &&
                                 GST_STATE_PENDING(element) != GST_STATE_VOID_PENDING &&
                                 data->delegate->m_isStateCommitNeeded.load())

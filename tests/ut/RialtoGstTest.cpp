@@ -335,10 +335,6 @@ bool RialtoGstTest::waitForMessage(GstElement *pipeline, const GstMessageType &m
     }
     bool result{false};
     GstMessageType waitType = static_cast<GstMessageType>(messageType | GST_MESSAGE_ERROR);
-    if (messageType == GST_MESSAGE_EOS)
-    {
-        waitType = static_cast<GstMessageType>(waitType | GST_MESSAGE_ASYNC_DONE);
-    }
     GstMessage *msg{gst_bus_timed_pop_filtered(bus, kTimeout, waitType)};
     if (msg)
     {
