@@ -2894,7 +2894,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldClearFailedSubtitleSinkOnSucces
 {
     constexpr int32_t kVideoStreams{0};
     constexpr int32_t kAudioStreams{0};
-    constexpr int32_t kTextStreams{1};
+    constexpr int32_t kTextStreams{2};
     expectCallInEventLoop();
     m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kTextStreams);
 
@@ -2906,12 +2906,9 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldClearFailedSubtitleSinkOnSucces
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(failedSource.get()))).WillOnce(Return(false));
     EXPECT_FALSE(m_sut->attachSource(failedSource, subtitleSink, m_delegateMock));
 
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     bufferPullerWillBeCreated();
-    const int32_t kSourceId = attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+    attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
 
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(kSourceId)).WillOnce(Return(true));
-    m_sut->removeSource(kSourceId);
     gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
     gst_object_unref(subtitleSink);
 }

@@ -347,11 +347,6 @@ void PullModePlaybackDelegate::postAsyncStart()
 
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
 {
-    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
-    {
-        return false;
-    }
-
     const uint64_t transitionGeneration{m_transitionGeneration.load()};
     struct CallbackData
     {
@@ -369,7 +364,7 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
             const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
                                        !data->delegate->m_isTeardown.load()};
             const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
-            if (transitionValid && pausedValid)
+            if (transitionValid && pausedValid && data->delegate->m_isStateCommitNeeded.load())
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 data->delegate->postAsyncDone();

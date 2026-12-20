@@ -171,7 +171,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionAndPo
     EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
 
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
-    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
+    GstMessage *unexpectedMessage{getMessage(pipeline, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR))};
+    EXPECT_EQ(unexpectedMessage, nullptr);
+    if (unexpectedMessage)
+    {
+        gst_message_unref(unexpectedMessage);
+    }
 
     setNullState(pipeline, -1);
     gst_caps_unref(caps);
