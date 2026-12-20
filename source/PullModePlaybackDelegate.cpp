@@ -310,6 +310,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
 
         {
+            std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
             std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
             std::unique_lock<std::mutex> lock(m_sinkMutex);
             if (m_sourceAttached)
@@ -443,6 +444,7 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
                     std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
                     postEos = data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
                               !data->delegate->m_isServerFlushOngoing && !data->delegate->m_isTeardown.load() &&
+                              data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
                               data->delegate->m_eosGeneration.load() == data->eosGeneration;
                     if (postEos)
                     {
