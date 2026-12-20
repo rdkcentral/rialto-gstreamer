@@ -17,6 +17,7 @@
  */
 
 #include "Matchers.h"
+#include "PullModeSubtitlePlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
@@ -368,6 +369,20 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetAsyncProperty)
     g_object_get(sink, "async", &async, nullptr);
     EXPECT_EQ(kIsAsync, async);
 
+    gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+    gst_object_unref(sink);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreUnknownDelegateProperty)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    auto delegate = std::make_shared<PullModeSubtitlePlaybackDelegate>(GST_ELEMENT_CAST(sink));
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_BOOLEAN);
+
+    delegate->getProperty(static_cast<IPlaybackDelegate::Property>(999), &value);
+
+    g_value_unset(&value);
     gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
     gst_object_unref(sink);
 }
