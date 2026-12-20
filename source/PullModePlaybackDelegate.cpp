@@ -120,12 +120,13 @@ void PullModePlaybackDelegate::handleEos()
 {
     if (m_isStateCommitNeeded.load())
     {
+        uint64_t eosGeneration{0};
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
-            m_eosGeneration.fetch_add(1);
+            eosGeneration = m_eosGeneration.fetch_add(1) + 1;
             m_isEos = true;
         }
-        completePausedTransitionAndHandleEos();
+        completePausedTransitionAndHandleEos(eosGeneration);
         return;
     }
 
@@ -376,10 +377,9 @@ void PullModePlaybackDelegate::postAsyncStart()
     gst_element_post_message(GST_ELEMENT_CAST(m_sink), gst_message_new_async_start(GST_OBJECT(m_sink)));
 }
 
-bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
+bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
 {
     const uint64_t transitionGeneration{m_transitionGeneration.load()};
-    const uint64_t eosGeneration{m_eosGeneration.load()};
     struct CallbackData
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
