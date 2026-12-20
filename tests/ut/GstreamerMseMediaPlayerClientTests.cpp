@@ -2885,6 +2885,32 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldCountFailedSubtitleAttachmentsB
     gst_object_unref(secondSubtitleSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldClearFailedSubtitleSinkOnSuccessfulRetry)
+{
+    constexpr int32_t kVideoStreams{0};
+    constexpr int32_t kAudioStreams{0};
+    constexpr int32_t kTextStreams{1};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kTextStreams);
+
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> failedSource{
+        std::make_unique<StrictMock<MediaSourceMock>>()};
+    StrictMock<MediaSourceMock> &failedSourceMock{static_cast<StrictMock<MediaSourceMock> &>(*failedSource)};
+    EXPECT_CALL(failedSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(failedSource.get()))).WillOnce(Return(false));
+    EXPECT_FALSE(m_sut->attachSource(failedSource, subtitleSink, m_delegateMock));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    bufferPullerWillBeCreated();
+    const int32_t kSourceId = attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(kSourceId)).WillOnce(Return(true));
+    m_sut->removeSource(kSourceId);
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldClearFailedSubtitleSinkOnRemoval)
 {
     constexpr int32_t kVideoStreams{0};
