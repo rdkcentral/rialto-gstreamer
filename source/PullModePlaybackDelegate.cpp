@@ -204,11 +204,12 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
             {
                 data->delegate->postAsyncDone();
             }
-            if (retryPlaying)
+            GST_STATE_UNLOCK(element);
+            if (retryPlaying && data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                !data->delegate->m_isTeardown.load())
             {
                 data->delegate->changeState(GST_STATE_CHANGE_PAUSED_TO_PLAYING);
             }
-            GST_STATE_UNLOCK(element);
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
 }
@@ -240,6 +241,8 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_isPlaybackStateCommitted = false;
+        m_pauseNotificationPending = false;
         m_transitionGeneration.fetch_add(1);
         m_isTeardown = false;
         if (!client)
