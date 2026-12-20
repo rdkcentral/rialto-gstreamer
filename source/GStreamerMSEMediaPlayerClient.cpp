@@ -812,6 +812,12 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
         return false;
     }
 
+    if (source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+    {
+        std::lock_guard<std::mutex> lock(m_failedSubtitleSinksMutex);
+        m_retiredSubtitleSinks.erase(rialtoSink);
+    }
+
     bool result = false;
     m_backendQueue->callInEventLoop(
         [&]()
@@ -820,11 +826,18 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
 
             if (!result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
             {
-                m_failedSubtitleSinks.insert(rialtoSink);
+                {
+                    std::lock_guard<std::mutex> lock(m_failedSubtitleSinksMutex);
+                    if (m_retiredSubtitleSinks.find(rialtoSink) == m_retiredSubtitleSinks.end())
+                    {
+                        m_failedSubtitleSinks.insert(rialtoSink);
+                    }
+                }
                 sendAllSourcesAttachedIfPossibleInternal();
             }
             else if (result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
             {
+                std::lock_guard<std::mutex> lock(m_failedSubtitleSinksMutex);
                 m_failedSubtitleSinks.erase(rialtoSink);
             }
 
@@ -905,17 +918,30 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
 
 void GStreamerMSEMediaPlayerClient::markSubtitleUnavailable(const RialtoMSEBaseSink *sink)
 {
-    m_backendQueue->callInEventLoop(
-        [&]()
+    {
+        std::lock_guard<std::mutex> lock(m_failedSubtitleSinksMutex);
+        if (m_retiredSubtitleSinks.find(sink) != m_retiredSubtitleSinks.end())
         {
-            m_failedSubtitleSinks.insert(sink);
-            sendAllSourcesAttachedIfPossibleInternal();
-        });
+            return;
+        }
+        m_failedSubtitleSinks.insert(sink);
+    }
+    m_backendQueue->callInEventLoop([&]() { sendAllSourcesAttachedIfPossibleInternal(); });
+}
+
+void GStreamerMSEMediaPlayerClient::retireSubtitleSink(const RialtoMSEBaseSink *sink)
+{
+    std::lock_guard<std::mutex> lock(m_failedSubtitleSinksMutex);
+    m_retiredSubtitleSinks.insert(sink);
+    m_failedSubtitleSinks.erase(sink);
 }
 
 void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink)
 {
-    m_backendQueue->callInEventLoop([&]() { m_failedSubtitleSinks.erase(sink); });
+    if (sourceId < 0)
+    {
+        retireSubtitleSink(sink);
+    }
     removeSource(sourceId);
 }
 
@@ -1335,6 +1361,7 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
     }
 
     const int32_t missingSubtitleSources = std::max(0, m_subtitleStreams - attachedSubtitleSources);
+    std::lock_guard<std::mutex> failedSubtitleLock(m_failedSubtitleSinksMutex);
     const int32_t accountedSubtitleFailures =
         std::min(missingSubtitleSources, static_cast<int32_t>(m_failedSubtitleSinks.size()));
 

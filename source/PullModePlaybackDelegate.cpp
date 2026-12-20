@@ -306,6 +306,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
         break;
     case GST_STATE_CHANGE_READY_TO_NULL:
+        if (client && m_sourceId < 0)
+        {
+            client->retireSubtitleSink(RIALTO_MSE_BASE_SINK(m_sink));
+        }
         // Playback will be stopped once all sources are finished and ref count
         // of the media pipeline object reaches 0
         m_mediaPlayerManager.releaseMediaPlayerClient();
@@ -366,11 +370,14 @@ bool PullModePlaybackDelegate::completePausedTransition()
             if (GST_STATE(element) == GST_STATE_READY &&
                 (GST_STATE_NEXT(element) == GST_STATE_PAUSED || GST_STATE_NEXT(element) == GST_STATE_PLAYING))
             {
-                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-                stateTransitionCompleted = true;
+                const GstStateChangeReturn result = gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                stateTransitionCompleted = result == GST_STATE_CHANGE_SUCCESS;
             }
             GST_STATE_UNLOCK(element);
-            delegate->postAsyncDone();
+            if (stateTransitionCompleted)
+            {
+                delegate->postAsyncDone();
+            }
             if (stateTransitionCompleted)
             {
                 std::lock_guard<std::mutex> lock(delegate->m_sinkMutex);
