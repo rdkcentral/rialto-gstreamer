@@ -157,6 +157,7 @@ gboolean PullModeVideoPlaybackDelegate::handleEvent(GstPad *pad, GstObject *pare
 
 void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *value)
 {
+    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     switch (type)
     {
     case Property::WindowSet:
@@ -286,6 +287,7 @@ void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *va
 
 void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GValue *value)
 {
+    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
     switch (type)
     {

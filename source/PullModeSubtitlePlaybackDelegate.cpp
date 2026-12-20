@@ -32,21 +32,12 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     switch (transition)
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
-    {
-        if (m_attachmentFailed)
-        {
-            return GST_STATE_CHANGE_SUCCESS;
-        }
+        m_attachmentFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
-        if (!m_sourceAttached)
-        {
-            postAsyncStart();
-            return GST_STATE_CHANGE_ASYNC;
-        }
-    }
+        break;
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
         if (m_attachmentFailed || !m_sourceAttached)
         {
@@ -231,6 +222,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 
 void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue *value)
 {
+    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client{m_mediaPlayerManager.getMediaPlayerClient()};
 
     switch (type)
@@ -279,6 +271,7 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
 
 void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const GValue *value)
 {
+    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
 
     switch (type)
