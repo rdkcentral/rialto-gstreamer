@@ -2876,6 +2876,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldCountFailedSubtitleAttachmentsB
     EXPECT_CALL(mediaSourceMock, getType()).WillRepeatedly(Return(firebolt::rialto::MediaSourceType::SUBTITLE));
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(false));
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).WillOnce(Return(true));
     EXPECT_FALSE(m_sut->attachSource(mediaSource, secondSubtitleSink, m_delegateMock));
 
     gst_element_set_state(GST_ELEMENT_CAST(firstSubtitleSink), GST_STATE_NULL);
