@@ -183,6 +183,7 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
                     GST_STATE_RETURN(element) = GST_STATE_CHANGE_SUCCESS;
                     gst_element_post_message(element, gst_message_new_state_changed(GST_OBJECT_CAST(element), current,
                                                                                     next, pending));
+                    GST_STATE_BROADCAST(element);
                     completed = true;
                     if (data->state == firebolt::rialto::PlaybackState::PAUSED ||
                         data->state == firebolt::rialto::PlaybackState::PLAYING)
