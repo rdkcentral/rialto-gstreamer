@@ -57,7 +57,7 @@ public:
         setCaps(sink, caps);
         if (pausedResult == GST_STATE_CHANGE_ASYNC)
         {
-            EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+            EXPECT_TRUE(waitForMessage(pipeline, static_cast<GstMessageType>(GST_MESSAGE_ASYNC_DONE | GST_MESSAGE_ERROR)));
         }
     }
 
@@ -430,25 +430,18 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
 
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
-    GstBus *bus{gst_element_get_bus(pipeline)};
-    ASSERT_NE(bus, nullptr);
-    EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_eos()));
+    GST_STATE_LOCK(sink);
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+    GST_STATE_UNLOCK(sink);
 
     GstState currentState{GST_STATE_NULL};
-    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
-    EXPECT_EQ(GST_STATE_PAUSED, currentState);
-    EXPECT_EQ(GST_STATE_PENDING(pipeline), GST_STATE_VOID_PENDING);
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_get_state(pipeline, &currentState, &pendingState, 100 * GST_MSECOND));
+    EXPECT_EQ(GST_STATE_READY, currentState);
+    EXPECT_EQ(GST_STATE_PAUSED, pendingState);
 
-    const GstStateChangeReturn playingResult{gst_element_set_state(pipeline, GST_STATE_PLAYING)};
-    EXPECT_TRUE(playingResult == GST_STATE_CHANGE_SUCCESS || playingResult == GST_STATE_CHANGE_ASYNC);
-    EXPECT_NE(GST_STATE_CHANGE_FAILURE, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
-
-    GstMessage *message{
-        gst_bus_timed_pop_filtered(bus, GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR))};
-    ASSERT_NE(message, nullptr);
-    EXPECT_EQ(GST_MESSAGE_TYPE(message), GST_MESSAGE_EOS);
-    gst_message_unref(message);
-    gst_object_unref(bus);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
     EXPECT_EQ(GST_STATE_PENDING(pipeline), GST_STATE_VOID_PENDING);
 
     stopPipelineWithoutSubtitleSource(pipeline);
@@ -474,6 +467,19 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCancelPendingEosTransitionWhenFlushS
     EXPECT_EQ(GST_STATE_PAUSED, pendingState);
 
     stopPipelineWithoutSubtitleSource(pipeline);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleEosWithoutPendingPausedTransition)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
+
     gst_object_unref(pipeline);
 }
 

@@ -88,7 +88,7 @@ gboolean PullModeVideoPlaybackDelegate::handleEvent(GstPad *pad, GstObject *pare
             }
             else
             {
-                std::lock_guard<std::mutex> attachmentLock(m_sinkMutex);
+                std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
                 if (m_isTeardown || m_sourceAttached)
                 {
                     break;

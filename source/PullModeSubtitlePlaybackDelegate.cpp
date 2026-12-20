@@ -133,7 +133,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 GST_INFO_OBJECT(m_sink, "Deferring SUBTITLE attachment until client is available");
                 break;
             }
-            std::lock_guard<std::mutex> attachmentLock(m_sinkMutex);
+            std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
             if (m_isTeardown || m_sourceAttached)
             {
                 break;
@@ -144,7 +144,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 m_attachmentFailed = true;
                 {
-                    std::lock_guard<std::mutex> lock(m_mutex);
+                    std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
                     m_isMuteQueued = false;
                     m_isTextTrackIdentifierQueued = false;
                     m_queuedOffset.reset();
@@ -161,7 +161,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 }
 
                 {
-                    std::unique_lock lock{m_mutex};
+                    std::unique_lock lock{m_propertyMutex};
                     if (m_isTextTrackIdentifierQueued)
                     {
                         client->setTextTrackIdentifier(m_textTrackIdentifier);
@@ -201,7 +201,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             guint64 ptsOffset{GST_CLOCK_TIME_NONE};
             if (gst_structure_get_uint64(structure, "pts-offset", &ptsOffset) == TRUE)
             {
-                std::unique_lock lock{m_sinkMutex};
+                std::unique_lock lock{m_attachmentMutex};
 
                 std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
                 if (!client || !m_sourceAttached)
@@ -247,7 +247,7 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     case Property::TextTrackIdentifier:
     {
         {
-            std::unique_lock lock{m_mutex};
+            std::unique_lock lock{m_propertyMutex};
             if (!client || !m_sourceAttached)
             {
                 g_value_set_string(value, m_textTrackIdentifier.c_str());
@@ -302,7 +302,7 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             break;
         }
 
-        std::unique_lock lock{m_mutex};
+        std::unique_lock lock{m_propertyMutex};
         m_textTrackIdentifier = std::string(textTrackIdentifier);
         if (!client || !m_sourceAttached)
         {
@@ -380,7 +380,7 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
         // Access m_textTrackIdentifier with mutex held to avoid data race
         std::string textTrackIdentifierCopy;
         {
-            std::lock_guard<std::mutex> lock(m_mutex);
+            std::lock_guard<std::mutex> lock(m_propertyMutex);
             textTrackIdentifierCopy = m_textTrackIdentifier;
         }
 

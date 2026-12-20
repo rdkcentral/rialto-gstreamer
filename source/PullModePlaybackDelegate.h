@@ -78,7 +78,6 @@ protected:
     void postAsyncDone();
     bool completePausedTransitionAndHandleEos(uint64_t eosGeneration);
     bool completePausedTransition();
-    bool completePausedTransitionAndHandleEos();
 
 private:
     void clearBuffersUnlocked();
@@ -116,6 +115,8 @@ protected:
     std::atomic<uint64_t> m_eosGeneration{0};
     std::atomic<bool> m_isTeardown{false};
     mutable std::mutex m_sinkMutex{};
+    mutable std::mutex m_attachmentMutex{};
+    mutable std::mutex m_propertyMutex{};
 
     std::condition_variable m_needDataCondVariable{};
 

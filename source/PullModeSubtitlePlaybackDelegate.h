@@ -39,8 +39,7 @@ private:
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
 
 private:
-    mutable std::mutex m_mutex;
-    bool m_attachmentFailed{false};
+    std::atomic<bool> m_attachmentFailed{false};
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
     std::atomic<bool> m_isMuted{false};

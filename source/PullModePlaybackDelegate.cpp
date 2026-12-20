@@ -310,10 +310,12 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
 
         {
-            std::lock_guard<std::mutex> lock(m_sinkMutex);
+            std::unique_lock<std::mutex> lock(m_sinkMutex);
             if (m_sourceAttached)
             {
+                lock.unlock();
                 client->removeSource(m_sourceId);
+                lock.lock();
             }
             clearBuffersUnlocked();
             m_sourceAttached = false;
@@ -395,11 +397,6 @@ bool PullModePlaybackDelegate::completePausedTransition()
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
     return true;
-}
-
-bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
-{
-    return completePausedTransitionAndHandleEos(m_eosGeneration.load());
 }
 
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
