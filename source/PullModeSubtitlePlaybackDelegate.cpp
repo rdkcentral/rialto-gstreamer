@@ -33,12 +33,26 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        if (m_attachFailed)
+        {
+            m_isTeardown = false;
+            m_isSinkFlushOngoing = false;
+            m_isServerFlushOngoing = false;
+            return GST_STATE_CHANGE_SUCCESS;
+        }
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
         break;
     }
+    case GST_STATE_CHANGE_PAUSED_TO_READY:
+        if (m_sourceAttached)
+        {
+            m_attachAttempted = false;
+            m_attachFailed = false;
+        }
+        break;
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
     case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
         if (m_attachFailed)

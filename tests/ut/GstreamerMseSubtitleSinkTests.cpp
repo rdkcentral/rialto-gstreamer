@@ -169,6 +169,33 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotAttachSourceTwice)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldReattachSubtitleSourceAfterSuccessfulRemoval)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t kFirstSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(kFirstSourceId)).WillOnce(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+
+    const GstStateChangeReturn pausedReturn{gst_element_set_state(pipeline, GST_STATE_PAUSED)};
+    EXPECT_TRUE(pausedReturn == GST_STATE_CHANGE_SUCCESS || pausedReturn == GST_STATE_CHANGE_ASYNC);
+
+    const int32_t kSecondSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+    setCaps(sink, gst_caps_ref(caps));
+
+    setNullState(pipeline, kSecondSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithQueuedProperties)
 {
     const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/ttml", kTextTrackIdentifier}};
@@ -473,13 +500,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailu
     EXPECT_TRUE(pausedReturn == GST_STATE_CHANGE_SUCCESS || pausedReturn == GST_STATE_CHANGE_ASYNC);
 
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_caps(replacementCaps)));
-    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
-    ASSERT_NE(sink->priv->m_delegate, nullptr);
-    sink->priv->m_delegate->handleEos();
 
     const GstStateChangeReturn playReturn{gst_element_set_state(pipeline, GST_STATE_PLAYING)};
     EXPECT_TRUE(playReturn == GST_STATE_CHANGE_SUCCESS || playReturn == GST_STATE_CHANGE_ASYNC);
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
     EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
 
