@@ -17,6 +17,7 @@
  */
 
 #include "Matchers.h"
+#include "PullModeSubtitlePlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
@@ -173,6 +174,38 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionAndPo
     setNullState(pipeline, -1);
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithApplicationSubtitleCc)
+{
+    const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/cc", ""}};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t kSourceId{subtitleSourceWillBeAttached(kExpectedSource)};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{gst_caps_new_empty_simple("application/x-subtitle-cc")};
+    setCaps(sink, caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreUnknownDelegateProperty)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    auto delegate = std::make_shared<PullModeSubtitlePlaybackDelegate>(GST_ELEMENT_CAST(sink));
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_BOOLEAN);
+
+    delegate->getProperty(static_cast<IPlaybackDelegate::Property>(999), &value);
+
+    g_value_unset(&value);
+    gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+    gst_object_unref(sink);
 }
 
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithVtt)
