@@ -241,10 +241,14 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
-        m_isPlaybackStateCommitted = false;
-        m_pauseNotificationPending = false;
-        m_transitionGeneration.fetch_add(1);
-        m_isTeardown = false;
+        {
+            std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
+            std::lock_guard<std::mutex> sinkLock(m_sinkMutex);
+            m_isPlaybackStateCommitted = false;
+            m_pauseNotificationPending = false;
+            m_transitionGeneration.fetch_add(1);
+            m_isTeardown = false;
+        }
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
@@ -314,7 +318,11 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_READY:
+    {
+        std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
+        std::lock_guard<std::mutex> sinkLock(m_sinkMutex);
         m_isTeardown = true;
+    }
         if (!client)
         {
             GST_ERROR_OBJECT(m_sink, "Cannot get the media player client object");
