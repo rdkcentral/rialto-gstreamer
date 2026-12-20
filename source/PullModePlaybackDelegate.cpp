@@ -118,6 +118,11 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 
 void PullModePlaybackDelegate::handleEos()
 {
+    if (!m_pauseNotificationPending.load())
+    {
+        return;
+    }
+
     uint64_t eosGeneration{0};
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
@@ -137,6 +142,11 @@ void PullModePlaybackDelegate::handleFlushCompleted()
 
 void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackState state)
 {
+    if (state == firebolt::rialto::PlaybackState::PAUSED && m_isStateCommitNeeded.load())
+    {
+        m_pauseNotificationPending = true;
+    }
+
     struct CallbackData
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
@@ -170,6 +180,10 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
                     gst_element_post_message(element, gst_message_new_state_changed(GST_OBJECT_CAST(element), current,
                                                                                     next, pending));
                     completed = true;
+                    if (data->state == firebolt::rialto::PlaybackState::PAUSED)
+                    {
+                        data->delegate->m_pauseNotificationPending = false;
+                    }
                 }
                 else if (data->state == firebolt::rialto::PlaybackState::PAUSED && current == GST_STATE_PAUSED &&
                          next == GST_STATE_PLAYING)
@@ -1147,6 +1161,7 @@ bool PullModePlaybackDelegate::isReadyToSendData() const
 
 void PullModePlaybackDelegate::lostState()
 {
+    m_pauseNotificationPending = false;
     m_transitionGeneration.fetch_add(1);
     m_isStateCommitNeeded = true;
     gst_element_lost_state(m_sink);

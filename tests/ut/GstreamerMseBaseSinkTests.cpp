@@ -231,9 +231,14 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldCompletePendingPauseWhenEosFollowsImmedi
     sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::PAUSED);
     sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::END_OF_STREAM);
 
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    setPlayingState(pipeline);
+    sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::PLAYING);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
     EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
 
+    pipelineWillGoToPausedState(audioSink);
     setNullState(pipeline, kSourceId);
 
     gst_caps_unref(caps);

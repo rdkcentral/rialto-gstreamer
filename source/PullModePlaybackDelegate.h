@@ -108,6 +108,7 @@ protected:
     bool m_isServerFlushOngoing{false};
     bool m_isTimeResetOngoing{false};
     std::atomic<bool> m_isStateCommitNeeded{false};
+    std::atomic<bool> m_pauseNotificationPending{false};
     std::atomic<bool> m_isTeardown{false};
     std::atomic<uint64_t> m_transitionGeneration{0};
     std::atomic<uint64_t> m_eosGeneration{0};
