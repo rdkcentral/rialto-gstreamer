@@ -118,6 +118,18 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 
 void PullModePlaybackDelegate::handleEos()
 {
+    if (m_isStateCommitNeeded.load())
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_eosGeneration.fetch_add(1);
+            m_isEos = true;
+        }
+        completePausedTransitionAndHandleEos();
+        return;
+    }
+
+    GST_STATE_LOCK(m_sink);
     GstState currentState = GST_STATE(m_sink);
     if ((currentState != GST_STATE_PAUSED) && (currentState != GST_STATE_PLAYING))
     {
@@ -141,6 +153,7 @@ void PullModePlaybackDelegate::handleEos()
             GST_WARNING_OBJECT(m_sink, "Skip sending eos message - flush is ongoing...");
         }
     }
+    GST_STATE_UNLOCK(m_sink);
 }
 
 void PullModePlaybackDelegate::handleFlushCompleted()
