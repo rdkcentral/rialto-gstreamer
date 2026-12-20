@@ -3562,6 +3562,33 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldIgnoreLateErrorsForRemovedSubti
     }
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRestoreFailedSubtitleAccountingAfterRestart)
+{
+    constexpr int32_t kVideoStreams{1};
+    constexpr int32_t kAudioStreams{1};
+    constexpr int32_t kTextStreams{1};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kTextStreams);
+
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    m_sut->markSubtitleUnavailable(subtitleSink);
+
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    bufferPullerWillBeCreated();
+    attachSource(videoSink, firebolt::rialto::MediaSourceType::VIDEO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+    gst_object_unref(audioSink);
+    gst_object_unref(videoSink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotRetryFailedSubtitleAttachmentAfterAvStartup)
 {
     constexpr int32_t audioStreams{1}, videoStreams{1}, subtitleStreams{1};

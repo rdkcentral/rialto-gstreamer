@@ -344,6 +344,7 @@ public:
 
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+    void markSubtitleUnavailable(const RialtoMSEBaseSink *sink);
     void removeSource(int32_t sourceId);
     void removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);

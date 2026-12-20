@@ -35,9 +35,14 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
         if (m_attachFailed)
         {
+            m_transitionGeneration.fetch_add(1);
             m_isTeardown = false;
             m_isSinkFlushOngoing = false;
             m_isServerFlushOngoing = false;
+            if (std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient())
+            {
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink));
+            }
             return GST_STATE_CHANGE_SUCCESS;
         }
         if (!attachToMediaClientAndSetStreamsNumber())
