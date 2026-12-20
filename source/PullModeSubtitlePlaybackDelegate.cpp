@@ -38,6 +38,12 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         {
             return GST_STATE_CHANGE_FAILURE;
         }
+        std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+        if (!client)
+        {
+            return GST_STATE_CHANGE_FAILURE;
+        }
+        m_subtitleGeneration = client->reactivateSubtitleSink(RIALTO_MSE_BASE_SINK(m_sink));
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
@@ -66,7 +72,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
             if (client)
             {
-                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink));
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink), m_subtitleGeneration);
             }
             m_attachmentFailed = true;
             {
@@ -150,7 +156,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
             if (client)
             {
-                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink));
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink), m_subtitleGeneration);
             }
             // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
             completePausedTransition();
