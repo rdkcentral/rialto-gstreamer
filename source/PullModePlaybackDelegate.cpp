@@ -1213,13 +1213,31 @@ bool PullModePlaybackDelegate::isReadyToSendData() const
 
 void PullModePlaybackDelegate::lostState()
 {
-    GST_STATE_LOCK(m_sink);
     m_isPlaybackStateCommitted = false;
     m_pauseNotificationPending = false;
     m_transitionGeneration.fetch_add(1);
     m_isStateCommitNeeded = true;
-    gst_element_lost_state(m_sink);
-    GST_STATE_UNLOCK(m_sink);
+
+    struct CallbackData
+    {
+        std::shared_ptr<PullModePlaybackDelegate> delegate;
+        uint64_t transitionGeneration;
+    };
+    auto *callbackData = new CallbackData{shared_from_this(), m_transitionGeneration.load()};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto *data = static_cast<CallbackData *>(userData);
+            GST_STATE_LOCK(element);
+            if (data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                !data->delegate->m_isTeardown.load())
+            {
+                gst_element_lost_state(element);
+            }
+            GST_STATE_UNLOCK(element);
+        },
+        callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
 }
 
 bool PullModePlaybackDelegate::attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth,
