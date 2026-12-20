@@ -154,14 +154,14 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             else
             {
                 m_sourceAttached = true;
-                if (m_isMuteQueued)
-                {
-                    client->setMute(m_isMuted, m_sourceId);
-                    m_isMuteQueued = false;
-                }
-
                 {
                     std::unique_lock lock{m_propertyMutex};
+                    if (m_isMuteQueued)
+                    {
+                        client->setMute(m_isMuted, m_sourceId);
+                        m_isMuteQueued = false;
+                    }
+
                     if (m_isTextTrackIdentifierQueued)
                     {
                         client->setTextTrackIdentifier(m_textTrackIdentifier);
@@ -201,7 +201,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             guint64 ptsOffset{GST_CLOCK_TIME_NONE};
             if (gst_structure_get_uint64(structure, "pts-offset", &ptsOffset) == TRUE)
             {
-                std::unique_lock lock{m_attachmentMutex};
+                std::unique_lock attachmentLock{m_attachmentMutex};
+                std::unique_lock propertyLock{m_propertyMutex};
 
                 std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
                 if (!client || !m_sourceAttached)
@@ -283,6 +284,8 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
     switch (type)
     {
     case Property::Mute:
+    {
+        std::unique_lock lock{m_propertyMutex};
         m_isMuted = g_value_get_boolean(value);
         if (!client || !m_sourceAttached)
         {
@@ -291,8 +294,8 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
         }
 
         client->setMute(m_isMuted, m_sourceId);
-
         break;
+    }
     case Property::TextTrackIdentifier:
     {
         const gchar *textTrackIdentifier = g_value_get_string(value);
