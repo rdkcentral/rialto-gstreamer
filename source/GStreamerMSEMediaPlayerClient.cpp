@@ -1328,8 +1328,12 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
+    const int32_t missingSubtitleSources = std::max(0, m_subtitleStreams - attachedSubtitleSources);
+    const int32_t accountedSubtitleFailures =
+        std::min(missingSubtitleSources, static_cast<int32_t>(m_failedSubtitleSinks.size()));
+
     return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources + static_cast<int32_t>(m_failedSubtitleSinks.size()) == m_subtitleStreams;
+           attachedSubtitleSources + accountedSubtitleFailures >= m_subtitleStreams;
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)

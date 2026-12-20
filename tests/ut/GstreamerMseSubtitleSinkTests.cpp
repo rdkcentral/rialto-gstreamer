@@ -498,6 +498,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePlayingTransitionWhenSubtitl
     load(pipeline);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PLAYING));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).Times(testing::AtLeast(0));
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(testing::AtLeast(0));
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     GstCaps *caps{gst_caps_new_empty_simple("application/x-unsupported-subtitle")};
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_caps(caps)));
