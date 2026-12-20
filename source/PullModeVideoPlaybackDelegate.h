@@ -40,8 +40,7 @@ private:
     uint32_t m_maxHeight{0};
     bool m_stepOnPrerollEnabled{false};
 
-    std::mutex m_propertyMutex{};
-    // START of variables locked by propertyMutex
+    // START of variables locked by the shared propertyMutex
     // rectangle properties
     std::string m_videoRectangle{"0,0,1920,1080"};
     bool m_rectangleSettingQueued{false};
