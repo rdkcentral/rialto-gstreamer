@@ -398,23 +398,16 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
                            !data->delegate->m_isSinkFlushOngoing && !data->delegate->m_isServerFlushOngoing;
             }
             const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
-            const bool shouldContinue = transitionValid && eosValid && pausedValid &&
-                                        data->delegate->m_isStateCommitNeeded.load();
-            GST_STATE_UNLOCK(element);
-
-            if (shouldContinue && data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
-                data->delegate->m_eosGeneration.load() == data->eosGeneration && !data->delegate->m_isTeardown.load())
+            if (transitionValid && eosValid && pausedValid && data->delegate->m_isStateCommitNeeded.load())
             {
                 data->delegate->m_isStateCommitNeeded = false;
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 gst_element_post_message(element,
                                          gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
             }
-
-            bool stateCanPostEos{false};
-            GST_STATE_LOCK(element);
-            stateCanPostEos = data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
-                              (GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING);
+            const bool stateCanPostEos =
+                data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                (GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING);
             GST_STATE_UNLOCK(element);
 
             if (eosValid && stateCanPostEos)
@@ -1204,11 +1197,13 @@ bool PullModePlaybackDelegate::isReadyToSendData() const
 
 void PullModePlaybackDelegate::lostState()
 {
+    GST_STATE_LOCK(m_sink);
     m_isPlaybackStateCommitted = false;
     m_pauseNotificationPending = false;
     m_transitionGeneration.fetch_add(1);
     m_isStateCommitNeeded = true;
     gst_element_lost_state(m_sink);
+    GST_STATE_UNLOCK(m_sink);
 }
 
 bool PullModePlaybackDelegate::attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth,
