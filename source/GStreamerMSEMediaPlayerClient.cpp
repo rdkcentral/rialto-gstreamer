@@ -1328,6 +1328,12 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
+    if (m_audioStreams == UNKNOWN_STREAMS_NUMBER || m_videoStreams == UNKNOWN_STREAMS_NUMBER ||
+        m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
+    {
+        return false;
+    }
+
     const int32_t missingSubtitleSources = std::max(0, m_subtitleStreams - attachedSubtitleSources);
     const int32_t accountedSubtitleFailures =
         std::min(missingSubtitleSources, static_cast<int32_t>(m_failedSubtitleSinks.size()));
