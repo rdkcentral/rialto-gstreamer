@@ -334,10 +334,15 @@ bool RialtoGstTest::waitForMessage(GstElement *pipeline, const GstMessageType &m
         return false;
     }
     bool result{false};
-    GstMessage *msg{gst_bus_timed_pop_filtered(bus, kTimeout, messageType)};
+    GstMessageType waitType = static_cast<GstMessageType>(messageType | GST_MESSAGE_ERROR);
+    if (messageType == GST_MESSAGE_EOS)
+    {
+        waitType = static_cast<GstMessageType>(waitType | GST_MESSAGE_ASYNC_DONE);
+    }
+    GstMessage *msg{gst_bus_timed_pop_filtered(bus, kTimeout, waitType)};
     if (msg)
     {
-        result = true;
+        result = GST_MESSAGE_TYPE(msg) == messageType;
         gst_message_unref(msg);
     }
     gst_object_unref(bus);
