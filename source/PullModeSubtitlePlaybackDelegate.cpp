@@ -66,16 +66,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
                 m_isEos = true;
             }
-            if (!completePausedTransitionAndHandleEos())
-            {
-                GstState currentState{GST_STATE(m_sink)};
-                std::lock_guard<std::mutex> lock(m_sinkMutex);
-                if ((currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING) && !m_isSinkFlushOngoing &&
-                    !m_isServerFlushOngoing)
-                {
-                    gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
-                }
-            }
+            completePausedTransitionAndHandleEos();
             gst_event_unref(event);
             return TRUE;
         }

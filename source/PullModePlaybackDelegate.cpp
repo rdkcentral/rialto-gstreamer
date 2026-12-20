@@ -197,11 +197,11 @@ void PullModePlaybackDelegate::handleStateChanged(firebolt::rialto::PlaybackStat
             {
                 data->delegate->postAsyncDone();
             }
-            GST_STATE_UNLOCK(element);
             if (retryPlaying)
             {
                 data->delegate->changeState(GST_STATE_CHANGE_PAUSED_TO_PLAYING);
             }
+            GST_STATE_UNLOCK(element);
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
 }
@@ -365,12 +365,6 @@ void PullModePlaybackDelegate::postAsyncStart()
 
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
 {
-    if (!m_isStateCommitNeeded || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
-    {
-        postAsyncDone();
-        return false;
-    }
-
     const uint64_t transitionGeneration{m_transitionGeneration.load()};
     const uint64_t eosGeneration{m_eosGeneration.load()};
     struct CallbackData
@@ -392,7 +386,7 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos()
                                 !data->delegate->m_isTeardown.load() && !data->delegate->m_isSinkFlushOngoing &&
                                 !data->delegate->m_isServerFlushOngoing};
             const bool pausedValid{GST_STATE(element) == GST_STATE_READY && GST_STATE_NEXT(element) == GST_STATE_PAUSED};
-            if (transitionValid && pausedValid)
+            if (transitionValid && pausedValid && data->delegate->m_isStateCommitNeeded.load())
             {
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 data->delegate->postAsyncDone();
@@ -1168,6 +1162,7 @@ bool PullModePlaybackDelegate::isReadyToSendData() const
 
 void PullModePlaybackDelegate::lostState()
 {
+    m_transitionGeneration.fetch_add(1);
     m_isStateCommitNeeded = true;
     gst_element_lost_state(m_sink);
 }
