@@ -114,6 +114,7 @@ protected:
     std::atomic<uint64_t> m_transitionGeneration{0};
     std::atomic<uint64_t> m_eosGeneration{0};
     mutable std::mutex m_sinkMutex{};
+    mutable std::mutex m_eosPublishMutex{};
 
     std::condition_variable m_needDataCondVariable{};
 
