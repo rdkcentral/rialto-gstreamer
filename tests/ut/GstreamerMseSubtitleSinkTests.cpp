@@ -466,6 +466,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetrySubtitleAttachmentAfterFailu
     }
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_stop(TRUE)));
+
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillRepeatedly(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+    const GstStateChangeReturn pausedReturn{gst_element_set_state(pipeline, GST_STATE_PAUSED)};
+    EXPECT_TRUE(pausedReturn == GST_STATE_CHANGE_SUCCESS || pausedReturn == GST_STATE_CHANGE_ASYNC);
+
     EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad, gst_event_new_caps(replacementCaps)));
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
     ASSERT_NE(sink->priv->m_delegate, nullptr);
