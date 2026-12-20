@@ -151,10 +151,9 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithVtt)
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseSubtitleSinkTests, ShouldPreserveUnknownSubtitleMimeType)
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithApplicationSubtitleCc)
 {
-    const std::string kMimeType{"application/x-unknown-subtitle"};
-    const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{kMimeType, ""}};
+    const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/cc", ""}};
     RialtoMSEBaseSink *sink = createSubtitleSink();
     GstElement *pipeline = createPipelineWithSink(sink);
 
@@ -162,7 +161,26 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldPreserveUnknownSubtitleMimeType)
     const int32_t kSourceId{subtitleSourceWillBeAttached(kExpectedSource)};
     allSourcesWillBeAttached();
 
-    GstCaps *caps{gst_caps_new_empty_simple(kMimeType.c_str())};
+    GstCaps *caps{gst_caps_new_empty_simple("application/x-subtitle-cc")};
+    setCaps(sink, caps);
+
+    setNullState(pipeline, kSourceId);
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithApplicationCeaCc)
+{
+    const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/cc", ""}};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t kSourceId{subtitleSourceWillBeAttached(kExpectedSource)};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{gst_caps_new_empty_simple("application/x-cea-608")};
     setCaps(sink, caps);
 
     setNullState(pipeline, kSourceId);
