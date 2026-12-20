@@ -225,7 +225,6 @@ gboolean PullModeAudioPlaybackDelegate::handleEvent(GstPad *pad, GstObject *pare
 
 void PullModeAudioPlaybackDelegate::getProperty(const Property &type, GValue *value)
 {
-    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client{m_mediaPlayerManager.getMediaPlayerClient()};
 
     switch (type)
@@ -336,7 +335,6 @@ void PullModeAudioPlaybackDelegate::getProperty(const Property &type, GValue *va
 
 void PullModeAudioPlaybackDelegate::setProperty(const Property &type, const GValue *value)
 {
-    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
 
     switch (type)

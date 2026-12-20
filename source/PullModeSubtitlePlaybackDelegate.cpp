@@ -193,6 +193,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             if (gst_structure_get_uint64(structure, "pts-offset", &ptsOffset) == TRUE)
             {
                 std::unique_lock attachmentLock{m_attachmentMutex};
+                if (m_attachmentFailed)
+                {
+                    break;
+                }
                 std::unique_lock propertyLock{m_propertyMutex};
 
                 std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
@@ -203,8 +207,11 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 }
                 else
                 {
+                    const int32_t sourceId{m_sourceId};
+                    propertyLock.unlock();
+                    attachmentLock.unlock();
                     GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT, GST_TIME_ARGS(ptsOffset));
-                    client->setSubtitleOffset(m_sourceId, ptsOffset);
+                    client->setSubtitleOffset(sourceId, ptsOffset);
                 }
             }
             else
@@ -222,7 +229,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 
 void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue *value)
 {
-    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client{m_mediaPlayerManager.getMediaPlayerClient()};
 
     switch (type)
@@ -271,7 +277,6 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
 
 void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const GValue *value)
 {
-    std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
 
     switch (type)
