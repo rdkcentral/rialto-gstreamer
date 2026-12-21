@@ -750,7 +750,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldQueuePtsOffsetEventReceivedDuringSou
                 GstStructure *structure{
                     gst_structure_new("set-pts-offset", "pts-offset", G_TYPE_UINT64, kOffset, nullptr)};
                 EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad,
-                                               gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, structure)));
+                                               gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM_OOB, structure)));
                 return true;
             }));
     EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSourceId, kOffset)).WillOnce(Return(true));
