@@ -186,6 +186,9 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldReattachSubtitleSourceAfterSuccessfu
 
     const GstStateChangeReturn pausedReturn{gst_element_set_state(pipeline, GST_STATE_PAUSED)};
     EXPECT_TRUE(pausedReturn == GST_STATE_CHANGE_SUCCESS || pausedReturn == GST_STATE_CHANGE_ASYNC);
+    GstState currentState{GST_STATE_NULL};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_NE(GST_STATE_CHANGE_FAILURE, gst_element_get_state(pipeline, &currentState, &pendingState, GST_SECOND));
 
     const int32_t kSecondSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
     allSourcesWillBeAttached();
