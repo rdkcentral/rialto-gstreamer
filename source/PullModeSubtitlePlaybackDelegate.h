@@ -41,6 +41,7 @@ private:
 
 private:
     std::atomic<bool> m_attachmentFailed{false};
+    mutable std::mutex m_mutex{};
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
     std::atomic<bool> m_isMuted{false};
