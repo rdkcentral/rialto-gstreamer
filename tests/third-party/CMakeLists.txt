@@ -77,6 +77,7 @@ set(FILE_LIST
     MediaCommon.h
     IMediaPipelineCapabilities.h
     IMediaCapabilities.h
+    IVideoFrameCapture.h
     ControlCommon.h
     IControlClient.h
     IControl.h
