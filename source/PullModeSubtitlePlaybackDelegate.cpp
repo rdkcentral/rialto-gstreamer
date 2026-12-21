@@ -139,7 +139,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     m_isMuteQueued = false;
                     m_isTextTrackIdentifierQueued = false;
                     m_queuedOffset.reset();
-                    lock.unlock();
 
                     if (isMuteQueued)
                     {
@@ -236,15 +235,15 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     }
     case Property::TextTrackIdentifier:
     {
+        std::unique_lock lock{m_propertyMutex};
+        if (!client || !m_sourceAttached)
         {
-            std::unique_lock lock{m_propertyMutex};
-            if (!client || !m_sourceAttached)
-            {
-                g_value_set_string(value, m_textTrackIdentifier.c_str());
-                return;
-            }
+            g_value_set_string(value, m_textTrackIdentifier.c_str());
+            return;
         }
-        g_value_set_string(value, client->getTextTrackIdentifier().c_str());
+
+        const std::string textTrackIdentifier{client->getTextTrackIdentifier()};
+        g_value_set_string(value, textTrackIdentifier.c_str());
 
         break;
     }
@@ -299,19 +298,14 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
         }
 
         std::string queuedTextTrackIdentifier{textTrackIdentifier};
-        bool shouldQueue{false};
+        std::unique_lock lock{m_propertyMutex};
+        m_textTrackIdentifier = queuedTextTrackIdentifier;
+        if (!client || !m_sourceAttached)
         {
-            std::unique_lock lock{m_propertyMutex};
-            m_textTrackIdentifier = queuedTextTrackIdentifier;
-            if (!client || !m_sourceAttached)
-            {
-                GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
-                m_isTextTrackIdentifierQueued = true;
-                shouldQueue = true;
-            }
+            GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
+            m_isTextTrackIdentifierQueued = true;
         }
-
-        if (!shouldQueue)
+        else
         {
             client->setTextTrackIdentifier(queuedTextTrackIdentifier);
         }

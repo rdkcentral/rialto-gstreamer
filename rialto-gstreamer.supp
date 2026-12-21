@@ -62,17 +62,6 @@
    fun:g_type_class_ref
 }
 {
-   ignore_joined_thread_tls_possible_loss
-   Memcheck:Leak
-   match-leak-kinds: possible
-   fun:calloc
-   fun:calloc
-   fun:allocate_dtv
-   fun:_dl_allocate_tls
-   fun:allocate_stack
-   fun:pthread_create*
-}
-{
    ignore_thread_when_going_to_playing_state
    Memcheck:Leak
    ...
