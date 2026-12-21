@@ -24,6 +24,7 @@
 
 using testing::_;
 using testing::DoAll;
+using testing::Invoke;
 using testing::Return;
 using testing::SetArgReferee;
 
@@ -320,6 +321,44 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotHoldTextTrackMutexDuringBackendLookup)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    unsigned backendLookupCount{0};
+    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
+        .Times(2)
+        .WillRepeatedly(Invoke(
+            [&](std::string &textTrackIdentifier)
+            {
+                if (++backendLookupCount == 1)
+                {
+                    gchar *reentrantIdentifier{nullptr};
+                    g_object_get(sink, "text-track-identifier", &reentrantIdentifier, nullptr);
+                    EXPECT_EQ(kTextTrackIdentifier, std::string{reentrantIdentifier});
+                    g_free(reentrantIdentifier);
+                }
+                textTrackIdentifier = kTextTrackIdentifier;
+                return true;
+            }));
+
+    gchar *textTrackIdentifier{nullptr};
+    g_object_get(sink, "text-track-identifier", &textTrackIdentifier, nullptr);
+    EXPECT_EQ(kTextTrackIdentifier, std::string{textTrackIdentifier});
+    g_free(textTrackIdentifier);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdPropertyWithoutSourceAttached)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
@@ -509,6 +548,28 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCancelPendingEosTransitionWhenFlushS
     GST_STATE_LOCK(sink);
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+    GST_STATE_UNLOCK(sink);
+
+    GstState currentState{GST_STATE_NULL};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_get_state(pipeline, &currentState, &pendingState, 100 * GST_MSECOND));
+    EXPECT_EQ(GST_STATE_READY, currentState);
+    EXPECT_EQ(GST_STATE_PAUSED, pendingState);
+
+    stopPipelineWithoutSubtitleSource(pipeline);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreEosReceivedDuringFlushWithPendingPausedTransition)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    GST_STATE_LOCK(sink);
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
     GST_STATE_UNLOCK(sink);
 
     GstState currentState{GST_STATE_NULL};

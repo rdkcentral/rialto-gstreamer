@@ -72,12 +72,26 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     case GST_EVENT_EOS:
         if (isAttachmentFailed() || !m_sourceAttached)
         {
-            const uint64_t eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+            uint64_t eosGeneration{0};
+            bool shouldHandleEos{false};
             {
-                std::lock_guard<std::mutex> lock(m_sinkMutex);
-                m_isEos = true;
+                std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
+                std::lock_guard<std::mutex> sinkLock(m_sinkMutex);
+                if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                {
+                    eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+                    m_isEos = true;
+                    shouldHandleEos = true;
+                }
             }
-            completePausedTransitionAndHandleEos(eosGeneration);
+            if (shouldHandleEos)
+            {
+                completePausedTransitionAndHandleEos(eosGeneration);
+            }
+            else
+            {
+                GST_WARNING_OBJECT(m_sink, "Skip handling EOS while flushing");
+            }
             gst_event_unref(event);
             return TRUE;
         }
@@ -241,6 +255,7 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     case Property::TextTrackIdentifier:
     {
         std::string textTrackIdentifier;
+        bool getFromBackend{false};
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (!client || !m_sourceAttached)
@@ -249,8 +264,12 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
             }
             else
             {
-                textTrackIdentifier = client->getTextTrackIdentifier();
+                getFromBackend = true;
             }
+        }
+        if (getFromBackend)
+        {
+            textTrackIdentifier = client->getTextTrackIdentifier();
         }
         g_value_set_string(value, textTrackIdentifier.c_str());
 

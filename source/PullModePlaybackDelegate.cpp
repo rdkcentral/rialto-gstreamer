@@ -432,20 +432,35 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
             GST_STATE_LOCK(element);
             const bool transitionValid{data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
                                        !data->delegate->m_isTeardown.load()};
-            const bool eosValid{data->delegate->m_eosGeneration.load() == data->eosGeneration};
-            if (transitionValid && eosValid && GST_STATE(element) == GST_STATE_READY &&
+            if (transitionValid && GST_STATE(element) == GST_STATE_READY &&
                 GST_STATE_NEXT(element) == GST_STATE_PAUSED && data->delegate->m_isStateCommitNeeded.load())
             {
-                data->delegate->m_isStateCommitNeeded = false;
-                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-                gst_element_post_message(element,
-                                         gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
+                std::lock_guard<std::mutex> publishLock(data->delegate->m_eosPublishMutex);
+                bool commitPausedTransition{false};
+                {
+                    std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
+                    commitPausedTransition =
+                        data->delegate->m_eosGeneration.load() == data->eosGeneration &&
+                        !data->delegate->m_isSinkFlushOngoing && !data->delegate->m_isServerFlushOngoing &&
+                        data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                        !data->delegate->m_isTeardown.load() && data->delegate->m_isStateCommitNeeded.load();
+                    if (commitPausedTransition)
+                    {
+                        data->delegate->m_isStateCommitNeeded = false;
+                    }
+                }
+                if (commitPausedTransition)
+                {
+                    gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                    gst_element_post_message(element,
+                                             gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
+                }
             }
 
             const bool stateCanPostEos{GST_STATE(element) == GST_STATE_PAUSED || GST_STATE(element) == GST_STATE_PLAYING};
             GST_STATE_UNLOCK(element);
             bool postEos{false};
-            if (transitionValid && eosValid && stateCanPostEos)
+            if (transitionValid && stateCanPostEos)
             {
                 std::lock_guard<std::mutex> publishLock(data->delegate->m_eosPublishMutex);
                 std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
