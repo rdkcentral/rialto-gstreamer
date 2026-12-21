@@ -732,3 +732,33 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldQueuePtsOffsetEventReceivedDuringSourceAttachment)
+{
+    constexpr int32_t kSourceId{42};
+    constexpr guint64 kOffset{4325};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    allSourcesWillBeAttached();
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_))
+        .WillOnce(Invoke(
+            [&](auto &source)
+            {
+                source->setId(kSourceId);
+                GstStructure *structure{
+                    gst_structure_new("set-pts-offset", "pts-offset", G_TYPE_UINT64, kOffset, nullptr)};
+                EXPECT_TRUE(gst_pad_send_event(sink->priv->m_sinkPad,
+                                               gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, structure)));
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSourceId, kOffset)).WillOnce(Return(true));
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}

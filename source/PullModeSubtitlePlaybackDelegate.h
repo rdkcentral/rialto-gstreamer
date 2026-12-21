@@ -48,4 +48,5 @@ private:
     bool m_isMuteQueued{false};
     uint32_t m_videoId{0};
     std::optional<int64_t> m_queuedOffset{};
+    bool m_isSourceAttachmentInProgress{false};
 };

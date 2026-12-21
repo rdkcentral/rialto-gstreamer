@@ -127,6 +127,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 break;
             }
+            {
+                std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
+                m_isSourceAttachmentInProgress = true;
+            }
             if (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
                                       PullModePlaybackDelegate::shared_from_this()))
             {
@@ -136,6 +140,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     m_attachmentFailed = true;
                     m_isMuteQueued = false;
                     m_queuedOffset.reset();
+                    m_isSourceAttachmentInProgress = false;
                 }
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
@@ -146,25 +151,28 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             else
             {
                 m_sourceAttached = true;
+                bool isMuteQueued{false};
+                bool isMuted{false};
+                std::optional<int64_t> queuedOffset;
                 {
                     std::lock_guard<std::mutex> lock(m_propertyMutex);
-                    const bool isMuteQueued{m_isMuteQueued};
-                    const bool isMuted{m_isMuted.load()};
-                    const std::optional<int64_t> queuedOffset{m_queuedOffset};
+                    isMuteQueued = m_isMuteQueued;
+                    isMuted = m_isMuted.load();
+                    queuedOffset = m_queuedOffset;
                     m_isMuteQueued = false;
                     m_queuedOffset.reset();
+                }
 
-                    if (isMuteQueued)
-                    {
-                        client->setMute(isMuted, m_sourceId);
-                    }
+                if (isMuteQueued)
+                {
+                    client->setMute(isMuted, m_sourceId);
+                }
 
-                    if (queuedOffset)
-                    {
-                        GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
-                                         GST_TIME_ARGS(queuedOffset.value()));
-                        client->setSubtitleOffset(m_sourceId, queuedOffset.value());
-                    }
+                if (queuedOffset)
+                {
+                    GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
+                                     GST_TIME_ARGS(queuedOffset.value()));
+                    client->setSubtitleOffset(m_sourceId, queuedOffset.value());
                 }
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
@@ -175,6 +183,25 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                     {
                         client->setTextTrackIdentifier(textTrackIdentifier);
                     }
+                }
+                for (;;)
+                {
+                    {
+                        std::lock_guard<std::mutex> lock(m_propertyMutex);
+                        queuedOffset = m_queuedOffset;
+                        m_queuedOffset.reset();
+                        if (!queuedOffset)
+                        {
+                            m_isSourceAttachmentInProgress = false;
+                        }
+                    }
+                    if (!queuedOffset)
+                    {
+                        break;
+                    }
+                    GST_DEBUG_OBJECT(m_sink, "Applying subtitle offset queued during attachment: %" GST_TIME_FORMAT,
+                                     GST_TIME_ARGS(queuedOffset.value()));
+                    client->setSubtitleOffset(m_sourceId, queuedOffset.value());
                 }
 
                 // check if READY -> PAUSED was requested before source was attached
@@ -201,24 +228,28 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             guint64 ptsOffset{GST_CLOCK_TIME_NONE};
             if (gst_structure_get_uint64(structure, "pts-offset", &ptsOffset) == TRUE)
             {
-                std::unique_lock attachmentLock{m_attachmentMutex};
-                if (isAttachmentFailed())
-                {
-                    break;
-                }
-                std::unique_lock propertyLock{m_propertyMutex};
-
                 std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-                if (!client || !m_sourceAttached)
+                int32_t sourceId{-1};
+                bool shouldSetOffset{false};
                 {
-                    GST_DEBUG_OBJECT(m_sink, "offset setting enqueued");
-                    m_queuedOffset = static_cast<int64_t>(ptsOffset);
+                    std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
+                    if (m_attachmentFailed || m_isTeardown)
+                    {
+                        break;
+                    }
+                    if (!client || !m_sourceAttached || m_isSourceAttachmentInProgress)
+                    {
+                        GST_DEBUG_OBJECT(m_sink, "offset setting enqueued");
+                        m_queuedOffset = static_cast<int64_t>(ptsOffset);
+                    }
+                    else
+                    {
+                        sourceId = m_sourceId;
+                        shouldSetOffset = true;
+                    }
                 }
-                else
+                if (shouldSetOffset)
                 {
-                    const int32_t sourceId{m_sourceId};
-                    propertyLock.unlock();
-                    attachmentLock.unlock();
                     GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT, GST_TIME_ARGS(ptsOffset));
                     client->setSubtitleOffset(sourceId, ptsOffset);
                 }
