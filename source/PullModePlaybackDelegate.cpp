@@ -435,18 +435,20 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
             if (transitionValid && GST_STATE(element) == GST_STATE_READY &&
                 GST_STATE_NEXT(element) == GST_STATE_PAUSED && data->delegate->m_isStateCommitNeeded.load())
             {
-                std::lock_guard<std::mutex> publishLock(data->delegate->m_eosPublishMutex);
                 bool commitPausedTransition{false};
                 {
-                    std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
-                    commitPausedTransition =
-                        data->delegate->m_eosGeneration.load() == data->eosGeneration &&
-                        !data->delegate->m_isSinkFlushOngoing && !data->delegate->m_isServerFlushOngoing &&
-                        data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
-                        !data->delegate->m_isTeardown.load() && data->delegate->m_isStateCommitNeeded.load();
-                    if (commitPausedTransition)
+                    std::lock_guard<std::mutex> publishLock(data->delegate->m_eosPublishMutex);
                     {
-                        data->delegate->m_isStateCommitNeeded = false;
+                        std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
+                        commitPausedTransition =
+                            data->delegate->m_eosGeneration.load() == data->eosGeneration &&
+                            !data->delegate->m_isSinkFlushOngoing && !data->delegate->m_isServerFlushOngoing &&
+                            data->delegate->m_transitionGeneration.load() == data->transitionGeneration &&
+                            !data->delegate->m_isTeardown.load() && data->delegate->m_isStateCommitNeeded.load();
+                        if (commitPausedTransition)
+                        {
+                            data->delegate->m_isStateCommitNeeded = false;
+                        }
                     }
                 }
                 if (commitPausedTransition)

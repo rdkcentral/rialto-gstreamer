@@ -22,6 +22,8 @@
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
 
+#include <atomic>
+
 using testing::_;
 using testing::DoAll;
 using testing::Invoke;
@@ -534,6 +536,56 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionWhenE
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
     EXPECT_EQ(GST_STATE_PENDING(pipeline), GST_STATE_VOID_PENDING);
 
+    stopPipelineWithoutSubtitleSource(pipeline);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAllowFlushFromStateChangedBusSyncHandlerDuringEosCompletion)
+{
+    struct FlushHandlerData
+    {
+        RialtoMSEBaseSink *sink;
+        std::atomic<bool> flushStarted{false};
+        std::atomic<bool> flushAccepted{false};
+    };
+
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    GstBus *bus{gst_element_get_bus(pipeline)};
+    FlushHandlerData flushData{sink};
+    gst_bus_set_sync_handler(
+        bus,
+        [](GstBus *, GstMessage *message, gpointer userData)
+        {
+            auto *data = static_cast<FlushHandlerData *>(userData);
+            if (!data->flushStarted.load() && GST_MESSAGE_TYPE(message) == GST_MESSAGE_STATE_CHANGED &&
+                GST_MESSAGE_SRC(message) == GST_OBJECT_CAST(data->sink))
+            {
+                GstState oldState{GST_STATE_NULL};
+                GstState newState{GST_STATE_NULL};
+                GstState pendingState{GST_STATE_VOID_PENDING};
+                gst_message_parse_state_changed(message, &oldState, &newState, &pendingState);
+                if (newState == GST_STATE_PAUSED)
+                {
+                    data->flushStarted = true;
+                    data->flushAccepted = rialto_mse_base_sink_event(data->sink->priv->m_sinkPad,
+                                                                     GST_OBJECT_CAST(data->sink),
+                                                                     gst_event_new_flush_start());
+                }
+            }
+            return GST_BUS_PASS;
+        },
+        &flushData, nullptr);
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    EXPECT_TRUE(flushData.flushStarted.load());
+    EXPECT_TRUE(flushData.flushAccepted.load());
+
+    gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+    gst_object_unref(bus);
     stopPipelineWithoutSubtitleSource(pipeline);
     gst_object_unref(pipeline);
 }
