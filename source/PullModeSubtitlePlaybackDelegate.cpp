@@ -130,7 +130,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 m_sourceAttached = true;
                 {
-                    std::unique_lock lock{m_propertyMutex};
+                    std::lock_guard<std::mutex> lock(m_propertyMutex);
                     const bool isMuteQueued{m_isMuteQueued};
                     const bool isMuted{m_isMuted.load()};
                     const bool isTextTrackQueued{m_isTextTrackIdentifierQueued};
@@ -235,14 +235,18 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     }
     case Property::TextTrackIdentifier:
     {
-        std::unique_lock lock{m_propertyMutex};
-        if (!client || !m_sourceAttached)
+        std::string textTrackIdentifier;
         {
-            g_value_set_string(value, m_textTrackIdentifier.c_str());
-            return;
+            std::lock_guard<std::mutex> lock(m_propertyMutex);
+            if (!client || !m_sourceAttached)
+            {
+                textTrackIdentifier = m_textTrackIdentifier;
+            }
+            else
+            {
+                textTrackIdentifier = client->getTextTrackIdentifier();
+            }
         }
-
-        const std::string textTrackIdentifier{client->getTextTrackIdentifier()};
         g_value_set_string(value, textTrackIdentifier.c_str());
 
         break;
@@ -298,7 +302,7 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
         }
 
         std::string queuedTextTrackIdentifier{textTrackIdentifier};
-        std::unique_lock lock{m_propertyMutex};
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
         m_textTrackIdentifier = queuedTextTrackIdentifier;
         if (!client || !m_sourceAttached)
         {
