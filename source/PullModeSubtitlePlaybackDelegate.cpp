@@ -131,24 +131,31 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 m_sourceAttached = true;
                 {
                     std::unique_lock lock{m_propertyMutex};
-                    if (m_isMuteQueued)
+                    const bool isMuteQueued{m_isMuteQueued};
+                    const bool isMuted{m_isMuted.load()};
+                    const bool isTextTrackQueued{m_isTextTrackIdentifierQueued};
+                    const std::string textTrackIdentifier{m_textTrackIdentifier};
+                    const std::optional<int64_t> queuedOffset{m_queuedOffset};
+                    m_isMuteQueued = false;
+                    m_isTextTrackIdentifierQueued = false;
+                    m_queuedOffset.reset();
+                    lock.unlock();
+
+                    if (isMuteQueued)
                     {
-                        client->setMute(m_isMuted, m_sourceId);
-                        m_isMuteQueued = false;
+                        client->setMute(isMuted, m_sourceId);
                     }
 
-                    if (m_isTextTrackIdentifierQueued)
+                    if (isTextTrackQueued)
                     {
-                        client->setTextTrackIdentifier(m_textTrackIdentifier);
-                        m_isTextTrackIdentifierQueued = false;
+                        client->setTextTrackIdentifier(textTrackIdentifier);
                     }
 
-                    if (m_queuedOffset)
+                    if (queuedOffset)
                     {
                         GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
-                                         GST_TIME_ARGS(m_queuedOffset.value()));
-                        client->setSubtitleOffset(m_sourceId, m_queuedOffset.value());
-                        m_queuedOffset.reset();
+                                         GST_TIME_ARGS(queuedOffset.value()));
+                        client->setSubtitleOffset(m_sourceId, queuedOffset.value());
                     }
                 }
 
@@ -267,15 +274,19 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
     {
     case Property::Mute:
     {
-        std::unique_lock lock{m_propertyMutex};
-        m_isMuted = g_value_get_boolean(value);
-        if (!client || !m_sourceAttached)
+        bool isMuted{false};
         {
-            m_isMuteQueued = true;
-            return;
+            std::unique_lock lock{m_propertyMutex};
+            m_isMuted = g_value_get_boolean(value);
+            isMuted = m_isMuted.load();
+            if (!client || !m_sourceAttached)
+            {
+                m_isMuteQueued = true;
+                return;
+            }
         }
 
-        client->setMute(m_isMuted, m_sourceId);
+        client->setMute(isMuted, m_sourceId);
         break;
     }
     case Property::TextTrackIdentifier:
@@ -287,16 +298,22 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             break;
         }
 
-        std::unique_lock lock{m_propertyMutex};
-        m_textTrackIdentifier = std::string(textTrackIdentifier);
-        if (!client || !m_sourceAttached)
+        std::string queuedTextTrackIdentifier{textTrackIdentifier};
+        bool shouldQueue{false};
         {
-            GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
-            m_isTextTrackIdentifierQueued = true;
+            std::unique_lock lock{m_propertyMutex};
+            m_textTrackIdentifier = queuedTextTrackIdentifier;
+            if (!client || !m_sourceAttached)
+            {
+                GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
+                m_isTextTrackIdentifierQueued = true;
+                shouldQueue = true;
+            }
         }
-        else
+
+        if (!shouldQueue)
         {
-            client->setTextTrackIdentifier(m_textTrackIdentifier);
+            client->setTextTrackIdentifier(queuedTextTrackIdentifier);
         }
 
         break;
