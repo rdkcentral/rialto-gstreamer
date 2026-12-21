@@ -27,25 +27,34 @@ PullModeSubtitlePlaybackDelegate::PullModeSubtitlePlaybackDelegate(GstElement *s
     m_isAsync = false;
 }
 
+bool PullModeSubtitlePlaybackDelegate::isAttachmentFailed() const
+{
+    std::lock_guard<std::mutex> lock(m_propertyMutex);
+    return m_attachmentFailed.load();
+}
+
 GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChange transition)
 {
     switch (transition)
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
         m_attachmentFailed = false;
+    }
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
         break;
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
-        if (m_attachmentFailed || !m_sourceAttached)
+        if (isAttachmentFailed() || !m_sourceAttached)
         {
             return GST_STATE_CHANGE_SUCCESS;
         }
         break;
     case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
-        if (m_attachmentFailed || !m_sourceAttached)
+        if (isAttachmentFailed() || !m_sourceAttached)
         {
             return GST_STATE_CHANGE_SUCCESS;
         }
@@ -61,7 +70,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     switch (GST_EVENT_TYPE(event))
     {
     case GST_EVENT_EOS:
-        if (m_attachmentFailed || !m_sourceAttached)
+        if (isAttachmentFailed() || !m_sourceAttached)
         {
             const uint64_t eosGeneration = m_eosGeneration.fetch_add(1) + 1;
             {
@@ -77,7 +86,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_attachmentFailed)
+        if (isAttachmentFailed())
         {
             GST_INFO_OBJECT(m_sink, "Subtitle attachment already failed. Skip calling attachSource");
             break;
@@ -108,9 +117,9 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                       PullModePlaybackDelegate::shared_from_this()))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
-                m_attachmentFailed = true;
                 {
                     std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
+                    m_attachmentFailed = true;
                     m_isMuteQueued = false;
                     m_isTextTrackIdentifierQueued = false;
                     m_queuedOffset.reset();
@@ -168,7 +177,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             if (gst_structure_get_uint64(structure, "pts-offset", &ptsOffset) == TRUE)
             {
                 std::unique_lock attachmentLock{m_attachmentMutex};
-                if (m_attachmentFailed)
+                if (isAttachmentFailed())
                 {
                     break;
                 }

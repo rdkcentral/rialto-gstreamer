@@ -36,6 +36,7 @@ public:
     void handleQos(uint64_t processed, uint64_t dropped) const override;
 
 private:
+    bool isAttachmentFailed() const;
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
 
 private:
