@@ -42,7 +42,6 @@ private:
     uint32_t m_maxHeight{0};
     bool m_stepOnPrerollEnabled{false};
 
-    mutable std::mutex m_mutex{};
     std::string m_videoRectangle{"0,0,1920,1080"};
     std::atomic_bool m_rectangleSettingQueued{false};
     std::atomic_bool m_immediateOutput{false};
