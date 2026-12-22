@@ -663,6 +663,71 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldSetCachedShowVideoWindow)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldApplyLatestShowVideoWindowWhenUpdatedDuringReplay)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+
+    g_object_set(videoSink, "show-video-window", TRUE, nullptr);
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, false))
+        .WillOnce(testing::Invoke(
+            [&]()
+            {
+                g_object_set(videoSink, "show-video-window", FALSE, nullptr);
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, true)).Times(2).WillRepeatedly(Return(true));
+
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldIgnoreCapsWhenMediaClientIsUnavailable)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    GstCaps *caps{createDefaultCaps()};
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+    EXPECT_TRUE(
+        rialto_mse_base_sink_event(videoSink->priv->m_sinkPad, GST_OBJECT_CAST(videoSink), gst_event_new_caps(caps)));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldKeepPendingStateWhenVideoAttachmentIsRejected)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    GstCaps *caps{createDefaultCaps()};
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    EXPECT_TRUE(
+        rialto_mse_base_sink_event(videoSink->priv->m_sinkPad, GST_OBJECT_CAST(videoSink), gst_event_new_caps(caps)));
+
+    GstState currentState{GST_STATE_NULL};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_get_state(pipeline, &currentState, &pendingState, 100 * GST_MSECOND));
+    EXPECT_EQ(GST_STATE_READY, currentState);
+    EXPECT_EQ(GST_STATE_PAUSED, pendingState);
+
+    setNullState(pipeline, -1);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldNotAttachSourceTwice)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();

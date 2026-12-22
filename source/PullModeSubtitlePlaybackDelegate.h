@@ -36,14 +36,18 @@ public:
     void handleQos(uint64_t processed, uint64_t dropped) const override;
 
 private:
+    bool isAttachmentFailed() const;
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
 
 private:
-    mutable std::mutex m_mutex;
+    std::atomic<bool> m_attachmentFailed{false};
+    mutable std::mutex m_mutex{};
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
     std::atomic<bool> m_isMuted{false};
     bool m_isMuteQueued{false};
+    std::atomic<uint64_t> m_muteGeneration{0};
     uint32_t m_videoId{0};
     std::optional<int64_t> m_queuedOffset{};
+    bool m_isSourceAttachmentInProgress{false};
 };

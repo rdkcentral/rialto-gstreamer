@@ -27,17 +27,38 @@ PullModeSubtitlePlaybackDelegate::PullModeSubtitlePlaybackDelegate(GstElement *s
     m_isAsync = false;
 }
 
+bool PullModeSubtitlePlaybackDelegate::isAttachmentFailed() const
+{
+    std::lock_guard<std::mutex> lock(m_propertyMutex);
+    return m_attachmentFailed.load();
+}
+
 GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChange transition)
 {
     switch (transition)
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        m_attachmentFailed = false;
+    }
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
-    }
+        break;
+    case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+        if (isAttachmentFailed() || !m_sourceAttached)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
+    case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
+        if (isAttachmentFailed() || !m_sourceAttached)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     default:
         break;
     }
@@ -46,12 +67,45 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
 
 gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, GstEvent *event)
 {
-    switch (GST_EVENT_TYPE(event))
+    const GstEventType eventType{GST_EVENT_TYPE(event)};
+    switch (eventType)
     {
+    case GST_EVENT_EOS:
+        if (isAttachmentFailed() || !m_sourceAttached)
+        {
+            uint64_t eosGeneration{0};
+            bool shouldHandleEos{false};
+            {
+                std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
+                std::lock_guard<std::mutex> sinkLock(m_sinkMutex);
+                if (!m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+                {
+                    eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+                    m_isEos = true;
+                    shouldHandleEos = true;
+                }
+            }
+            if (shouldHandleEos)
+            {
+                completePausedTransitionAndHandleEos(eosGeneration);
+            }
+            else
+            {
+                GST_WARNING_OBJECT(m_sink, "Skip handling EOS while flushing");
+            }
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
+        if (isAttachmentFailed())
+        {
+            GST_INFO_OBJECT(m_sink, "Subtitle attachment already failed. Skip calling attachSource");
+            break;
+        }
         if (m_sourceAttached)
         {
             GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
@@ -64,35 +118,105 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         if (subtitleSource)
         {
             std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-            if ((!client) || (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
-                                                    PullModePlaybackDelegate::shared_from_this())))
+            if (!client)
+            {
+                GST_INFO_OBJECT(m_sink, "Deferring SUBTITLE attachment until client is available");
+                break;
+            }
+            std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
+            if (m_isTeardown || m_sourceAttached)
+            {
+                break;
+            }
+            {
+                std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
+                m_isSourceAttachmentInProgress = true;
+            }
+            if (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
+                                      PullModePlaybackDelegate::shared_from_this()))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                {
+                    std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
+                    m_attachmentFailed = true;
+                    m_isMuteQueued = false;
+                    m_queuedOffset.reset();
+                    m_isSourceAttachmentInProgress = false;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    m_isTextTrackIdentifierQueued = false;
+                }
+                completePausedTransition();
             }
             else
             {
                 m_sourceAttached = true;
-                if (m_isMuteQueued)
+                bool isMuteQueued{false};
+                std::optional<int64_t> queuedOffset;
                 {
-                    client->setMute(m_isMuted, m_sourceId);
+                    std::lock_guard<std::mutex> lock(m_propertyMutex);
+                    isMuteQueued = m_isMuteQueued;
+                    queuedOffset = m_queuedOffset;
                     m_isMuteQueued = false;
+                    m_queuedOffset.reset();
                 }
 
+                if (isMuteQueued)
                 {
-                    std::unique_lock lock{m_mutex};
-                    if (m_isTextTrackIdentifierQueued)
+                    for (;;)
                     {
-                        client->setTextTrackIdentifier(m_textTrackIdentifier);
-                        m_isTextTrackIdentifierQueued = false;
+                        bool isMuted{false};
+                        uint64_t muteGeneration{0};
+                        {
+                            std::lock_guard<std::mutex> lock(m_propertyMutex);
+                            isMuted = m_isMuted.load();
+                            muteGeneration = m_muteGeneration.load();
+                            m_isMuteQueued = false;
+                        }
+                        client->setMute(isMuted, m_sourceId);
+                        std::lock_guard<std::mutex> lock(m_propertyMutex);
+                        if (muteGeneration == m_muteGeneration.load())
+                        {
+                            break;
+                        }
                     }
+                }
 
-                    if (m_queuedOffset)
+                if (queuedOffset)
+                {
+                    GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
+                                     GST_TIME_ARGS(queuedOffset.value()));
+                    client->setSubtitleOffset(m_sourceId, queuedOffset.value());
+                }
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    const bool isTextTrackQueued{m_isTextTrackIdentifierQueued};
+                    const std::string textTrackIdentifier{m_textTrackIdentifier};
+                    m_isTextTrackIdentifierQueued = false;
+                    if (isTextTrackQueued)
                     {
-                        GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT,
-                                         GST_TIME_ARGS(m_queuedOffset.value()));
-                        client->setSubtitleOffset(m_sourceId, m_queuedOffset.value());
-                        m_queuedOffset.reset();
+                        client->setTextTrackIdentifier(textTrackIdentifier);
                     }
+                }
+                for (;;)
+                {
+                    {
+                        std::lock_guard<std::mutex> lock(m_propertyMutex);
+                        queuedOffset = m_queuedOffset;
+                        m_queuedOffset.reset();
+                        if (!queuedOffset)
+                        {
+                            m_isSourceAttachmentInProgress = false;
+                        }
+                    }
+                    if (!queuedOffset)
+                    {
+                        break;
+                    }
+                    GST_DEBUG_OBJECT(m_sink, "Applying subtitle offset queued during attachment: %" GST_TIME_FORMAT,
+                                     GST_TIME_ARGS(queuedOffset.value()));
+                    client->setSubtitleOffset(m_sourceId, queuedOffset.value());
                 }
 
                 // check if READY -> PAUSED was requested before source was attached
@@ -119,18 +243,30 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             guint64 ptsOffset{GST_CLOCK_TIME_NONE};
             if (gst_structure_get_uint64(structure, "pts-offset", &ptsOffset) == TRUE)
             {
-                std::unique_lock lock{m_sinkMutex};
-
                 std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
-                if (!client || !m_sourceAttached)
+                int32_t sourceId{-1};
+                bool shouldSetOffset{false};
                 {
-                    GST_DEBUG_OBJECT(m_sink, "offset setting enqueued");
-                    m_queuedOffset = static_cast<int64_t>(ptsOffset);
+                    std::lock_guard<std::mutex> propertyLock(m_propertyMutex);
+                    if (m_attachmentFailed || m_isTeardown)
+                    {
+                        break;
+                    }
+                    if (!client || !m_sourceAttached || m_isSourceAttachmentInProgress)
+                    {
+                        GST_DEBUG_OBJECT(m_sink, "offset setting enqueued");
+                        m_queuedOffset = static_cast<int64_t>(ptsOffset);
+                    }
+                    else
+                    {
+                        sourceId = m_sourceId;
+                        shouldSetOffset = true;
+                    }
                 }
-                else
+                if (shouldSetOffset)
                 {
                     GST_DEBUG_OBJECT(m_sink, "Setting subtitle offset to: %" GST_TIME_FORMAT, GST_TIME_ARGS(ptsOffset));
-                    client->setSubtitleOffset(m_sourceId, ptsOffset);
+                    client->setSubtitleOffset(sourceId, ptsOffset);
                 }
             }
             else
@@ -143,7 +279,12 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     default:
         break;
     }
-    return PullModePlaybackDelegate::handleEvent(pad, parent, event);
+    const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
+    if (result && eventType == GST_EVENT_FLUSH_STOP && isAttachmentFailed())
+    {
+        completePausedTransition();
+    }
+    return result;
 }
 
 void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue *value)
@@ -154,7 +295,7 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     {
     case Property::Mute:
     {
-        if (!client)
+        if (!client || !m_sourceAttached)
         {
             g_value_set_boolean(value, m_isMuted);
             return;
@@ -164,15 +305,24 @@ void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue 
     }
     case Property::TextTrackIdentifier:
     {
+        std::string textTrackIdentifier;
+        bool getFromBackend{false};
         {
-            std::unique_lock lock{m_mutex};
-            if (!client)
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!client || !m_sourceAttached)
             {
-                g_value_set_string(value, m_textTrackIdentifier.c_str());
-                return;
+                textTrackIdentifier = m_textTrackIdentifier;
+            }
+            else
+            {
+                getFromBackend = true;
             }
         }
-        g_value_set_string(value, client->getTextTrackIdentifier().c_str());
+        if (getFromBackend)
+        {
+            textTrackIdentifier = client->getTextTrackIdentifier();
+        }
+        g_value_set_string(value, textTrackIdentifier.c_str());
 
         break;
     }
@@ -201,16 +351,23 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
     switch (type)
     {
     case Property::Mute:
-        m_isMuted = g_value_get_boolean(value);
-        if (!client || !m_sourceAttached)
+    {
+        bool isMuted{false};
         {
-            m_isMuteQueued = true;
-            return;
+            std::unique_lock lock{m_propertyMutex};
+            m_isMuted = g_value_get_boolean(value);
+            isMuted = m_isMuted.load();
+            m_muteGeneration.fetch_add(1);
+            if (!client || !m_sourceAttached)
+            {
+                m_isMuteQueued = true;
+                return;
+            }
         }
 
-        client->setMute(m_isMuted, m_sourceId);
-
+        client->setMute(isMuted, m_sourceId);
         break;
+    }
     case Property::TextTrackIdentifier:
     {
         const gchar *textTrackIdentifier = g_value_get_string(value);
@@ -220,8 +377,9 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             break;
         }
 
-        std::unique_lock lock{m_mutex};
-        m_textTrackIdentifier = std::string(textTrackIdentifier);
+        std::string queuedTextTrackIdentifier{textTrackIdentifier};
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_textTrackIdentifier = queuedTextTrackIdentifier;
         if (!client || !m_sourceAttached)
         {
             GST_DEBUG_OBJECT(m_sink, "Text track identifier setting enqueued");
@@ -229,7 +387,7 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
         }
         else
         {
-            client->setTextTrackIdentifier(m_textTrackIdentifier);
+            client->setTextTrackIdentifier(queuedTextTrackIdentifier);
         }
 
         break;
@@ -295,7 +453,6 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
 
         GST_INFO_OBJECT(m_sink, "%s subtitle media source created", mimeType.c_str());
 
-        // Access m_textTrackIdentifier with mutex held to avoid data race
         std::string textTrackIdentifierCopy;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
