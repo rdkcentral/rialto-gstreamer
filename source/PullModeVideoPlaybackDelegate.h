@@ -19,6 +19,7 @@
 #pragma once
 
 #include "PullModePlaybackDelegate.h"
+#include <mutex>
 
 class PullModeVideoPlaybackDelegate : public PullModePlaybackDelegate
 {
@@ -40,11 +41,9 @@ private:
     uint32_t m_maxHeight{0};
     bool m_stepOnPrerollEnabled{false};
 
-    // START of variables locked by the shared propertyMutex
-    // rectangle properties
+    mutable std::mutex m_mutex{};
     std::string m_videoRectangle{"0,0,1920,1080"};
     bool m_rectangleSettingQueued{false};
-    // immediate output & decode error reporting properties
     bool m_immediateOutput{false};
     bool m_immediateOutputQueued{false};
     bool m_reportDecodeErrors{false};
@@ -53,5 +52,4 @@ private:
     bool m_syncmodeStreamingQueued{false};
     bool m_videoMute{false};
     bool m_videoMuteQueued{false};
-    // END of variables locked by propertyMutex
 };

@@ -47,7 +47,7 @@ GstStateChangeReturn PullModeVideoPlaybackDelegate::changeState(GstStateChange t
             return GST_STATE_CHANGE_FAILURE;
         }
 
-        std::unique_lock lock{m_propertyMutex};
+        std::lock_guard<std::mutex> lock(m_mutex);
         if (m_rectangleSettingQueued)
         {
             GST_DEBUG_OBJECT(m_sink, "Set queued video rectangle");
@@ -106,7 +106,7 @@ gboolean PullModeVideoPlaybackDelegate::handleEvent(GstPad *pad, GstObject *pare
                 {
                     client->pause(m_sourceId);
                 }
-                std::unique_lock lock{m_propertyMutex};
+                std::lock_guard<std::mutex> lock(m_mutex);
                 if (m_immediateOutputQueued)
                 {
                     GST_DEBUG_OBJECT(m_sink, "Set queued immediate-output");
@@ -165,7 +165,7 @@ void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *va
         auto client = m_mediaPlayerManager.getMediaPlayerClient();
 
         {
-            std::unique_lock lock{m_propertyMutex};
+            std::lock_guard<std::mutex> lock(m_mutex);
             if (!client)
             {
                 // Return the default value and
@@ -228,7 +228,7 @@ void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *va
         auto client = m_mediaPlayerManager.getMediaPlayerClient();
 
         {
-            std::unique_lock lock{m_propertyMutex};
+            std::lock_guard<std::mutex> lock(m_mutex);
             if (!client)
             {
                 // Return the default value and
@@ -300,7 +300,7 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         std::string videoRectangle{rectangle};
         bool shouldSetRectangle = false;
         {
-            std::unique_lock lock{m_propertyMutex};
+            std::lock_guard<std::mutex> lock(m_mutex);
             m_videoRectangle = videoRectangle;
             if (!client)
             {
@@ -339,7 +339,7 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
     case Property::ReportDecodeErrors:
     {
         bool reportDecodeErrors = g_value_get_boolean(value);
-        std::unique_lock lock{m_propertyMutex};
+        std::unique_lock lock{m_mutex};
         m_reportDecodeErrors = reportDecodeErrors;
         if (!client)
         {
@@ -361,7 +361,7 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         bool immediateOutput = (g_value_get_boolean(value) != FALSE);
         bool shouldSetImmediateOutput = false;
         {
-            std::unique_lock lock{m_propertyMutex};
+            std::lock_guard<std::mutex> lock(m_mutex);
             m_immediateOutput = immediateOutput;
             setParkImmediateOutput(immediateOutput);
             if (!client)
@@ -389,7 +389,7 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         bool syncmodeStreaming = (g_value_get_boolean(value) != FALSE);
         bool shouldSetSyncMode = false;
         {
-            std::unique_lock lock{m_propertyMutex};
+            std::lock_guard<std::mutex> lock(m_mutex);
             m_syncmodeStreaming = syncmodeStreaming;
             if (!client)
             {
@@ -416,7 +416,7 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         bool videoMute = (g_value_get_boolean(value) == FALSE);
         bool shouldSetMute = false;
         {
-            std::unique_lock lock{m_propertyMutex};
+            std::lock_guard<std::mutex> lock(m_mutex);
             m_videoMute = videoMute;
             if (!client || !m_sourceAttached)
             {
