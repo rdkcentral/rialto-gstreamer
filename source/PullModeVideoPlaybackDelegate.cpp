@@ -20,8 +20,31 @@
 #include "GStreamerEMEUtils.h"
 #include "GStreamerMSEUtils.h"
 #include "GstreamerCatLog.h"
+#include "RialtoVideoFrameCaptureHandle.h"
 
 #define GST_CAT_DEFAULT rialtoGStreamerCat
+
+namespace
+{
+// Applies a setting through the backend event loop, so settings reach the backend in the order they were accepted.
+// With no client the setting is queued; the client is rechecked under the property mutex, which the queue drain in
+// changeState also takes, so a setting can't be queued after the drain has run.
+template <typename Manager, typename Client, typename Apply, typename Queue>
+void applyOrQueue(Manager &manager, std::mutex &propertyMutex, Client client, const Apply &apply, const Queue &queue)
+{
+    if (!client)
+    {
+        std::unique_lock lock{propertyMutex};
+        client = manager.getMediaPlayerClient();
+        if (!client)
+        {
+            queue();
+            return;
+        }
+    }
+    client->updateVideoProperties([&]() { apply(client); });
+}
+} // namespace
 
 PullModeVideoPlaybackDelegate::PullModeVideoPlaybackDelegate(GstElement *sink) : PullModePlaybackDelegate(sink)
 {
@@ -47,13 +70,32 @@ GstStateChangeReturn PullModeVideoPlaybackDelegate::changeState(GstStateChange t
             return GST_STATE_CHANGE_FAILURE;
         }
 
-        std::unique_lock lock{m_propertyMutex};
-        if (m_rectangleSettingQueued)
-        {
-            GST_DEBUG_OBJECT(m_sink, "Set queued video rectangle");
-            m_rectangleSettingQueued = false;
-            client->setVideoRectangle(m_videoRectangle);
-        }
+        bool captureAccepted{false};
+        client->updateVideoProperties(
+            [&]()
+            {
+                std::unique_lock lock{m_propertyMutex};
+                captureAccepted = true;
+                if (m_videoFrameCaptureQueued)
+                {
+                    captureAccepted = client->setVideoFrameCapture(m_videoFrameCapture);
+                    if (!captureAccepted)
+                    {
+                        GST_ERROR_OBJECT(m_sink, "Cannot apply queued video frame capture after commit");
+                        return;
+                    }
+                    m_videoFrameCaptureQueued = false;
+                }
+                if (m_rectangleSettingQueued && !m_videoFrameCapture)
+                {
+                    m_rectangleSettingQueued = false;
+                    const std::string rectangle{m_videoRectangle};
+                    lock.unlock();
+                    client->setVideoRectangle(rectangle);
+                }
+            });
+        if (!captureAccepted)
+            return GST_STATE_CHANGE_FAILURE;
         break;
     }
     default:
@@ -96,40 +138,57 @@ gboolean PullModeVideoPlaybackDelegate::handleEvent(GstPad *pad, GstObject *pare
                 {
                     client->pause(m_sourceId);
                 }
-                std::unique_lock lock{m_propertyMutex};
-                if (m_immediateOutputQueued)
-                {
-                    GST_DEBUG_OBJECT(m_sink, "Set queued immediate-output");
-                    m_immediateOutputQueued = false;
-                    if (!client->setImmediateOutput(m_sourceId, m_immediateOutput))
+                // Replayed on the backend event loop, reading the values there, so a concurrent setter
+                // (which also applies on the loop) can't be overtaken by an older value.
+                client->updateVideoProperties(
+                    [&]()
                     {
-                        GST_ERROR_OBJECT(m_sink, "Could not set immediate-output");
-                    }
-                }
-                if (m_reportDecodeErrorsQueued)
-                {
-                    GST_DEBUG_OBJECT(m_sink, "Set queued report-decode-errors");
-                    m_reportDecodeErrorsQueued = false;
-                    if (!client->setReportDecodeErrors(m_sourceId, m_reportDecodeErrors))
-                    {
-                        GST_ERROR_OBJECT(m_sink, "Could not set report-decode-errors");
-                    }
-                }
-                if (m_syncmodeStreamingQueued)
-                {
-                    GST_DEBUG_OBJECT(m_sink, "Set queued syncmode-streaming");
-                    m_syncmodeStreamingQueued = false;
-                    if (!client->setStreamSyncMode(m_sourceId, m_syncmodeStreaming))
-                    {
-                        GST_ERROR_OBJECT(m_sink, "Could not set syncmode-streaming");
-                    }
-                }
-                if (m_videoMuteQueued)
-                {
-                    GST_DEBUG_OBJECT(m_sink, "Set queued show-video-window");
-                    m_videoMuteQueued = false;
-                    client->setMute(m_videoMute, m_sourceId);
-                }
+                        std::unique_lock lock{m_propertyMutex};
+                        if (m_immediateOutputQueued)
+                        {
+                            GST_DEBUG_OBJECT(m_sink, "Set queued immediate-output");
+                            m_immediateOutputQueued = false;
+                            const bool immediateOutput{m_immediateOutput};
+                            lock.unlock();
+                            if (!client->setImmediateOutput(m_sourceId, immediateOutput))
+                            {
+                                GST_ERROR_OBJECT(m_sink, "Could not set immediate-output");
+                            }
+                            lock.lock();
+                        }
+                        if (m_reportDecodeErrorsQueued)
+                        {
+                            GST_DEBUG_OBJECT(m_sink, "Set queued report-decode-errors");
+                            m_reportDecodeErrorsQueued = false;
+                            const bool reportDecodeErrors{m_reportDecodeErrors};
+                            lock.unlock();
+                            if (!client->setReportDecodeErrors(m_sourceId, reportDecodeErrors))
+                            {
+                                GST_ERROR_OBJECT(m_sink, "Could not set report-decode-errors");
+                            }
+                            lock.lock();
+                        }
+                        if (m_syncmodeStreamingQueued)
+                        {
+                            GST_DEBUG_OBJECT(m_sink, "Set queued syncmode-streaming");
+                            m_syncmodeStreamingQueued = false;
+                            const bool syncmodeStreaming{m_syncmodeStreaming};
+                            lock.unlock();
+                            if (!client->setStreamSyncMode(m_sourceId, syncmodeStreaming))
+                            {
+                                GST_ERROR_OBJECT(m_sink, "Could not set syncmode-streaming");
+                            }
+                            lock.lock();
+                        }
+                        if (m_videoMuteQueued)
+                        {
+                            GST_DEBUG_OBJECT(m_sink, "Set queued show-video-window");
+                            m_videoMuteQueued = false;
+                            const bool videoMute{m_videoMute};
+                            lock.unlock();
+                            client->setMute(videoMute, m_sourceId);
+                        }
+                    });
             }
         }
         else
@@ -153,25 +212,27 @@ void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *va
     {
         std::string rectangleValue;
         auto client = m_mediaPlayerManager.getMediaPlayerClient();
-
+        auto readRectangle = [&]()
         {
             std::unique_lock lock{m_propertyMutex};
-            if (!client)
+            if (m_videoFrameCapture || m_rectangleSettingQueued || !client)
             {
-                // Return the default value and
-                // queue a setting event (for the default value) so that it will become true when
-                // the client connects...
-                GST_DEBUG_OBJECT(m_sink, "Return default rectangle setting, and queue an event to set the default upon "
-                                         "client connect");
-                m_rectangleSettingQueued = true;
                 rectangleValue = m_videoRectangle;
+                if (!client)
+                    m_rectangleSettingQueued = true;
             }
-        } // lock released here
-
+            else
+            {
+                lock.unlock();
+                rectangleValue = client->getVideoRectangle();
+            }
+        };
         if (client)
         {
-            rectangleValue = client->getVideoRectangle();
+            client->updateVideoProperties(readRectangle);
         }
+        else
+            readRectangle();
         g_value_set_string(value, rectangleValue.c_str());
         break;
     }
@@ -266,6 +327,13 @@ void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *va
         g_value_set_int64(value, videoPts);
         break;
     }
+    case Property::VideoFrameCapture:
+    {
+        std::unique_lock lock{m_propertyMutex};
+        g_value_take_boxed(value,
+                           m_videoFrameCapture ? rialto_video_frame_capture_handle_new(m_videoFrameCapture) : nullptr);
+        break;
+    }
     default:
     {
         PullModePlaybackDelegate::getProperty(type, value);
@@ -279,6 +347,44 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
     switch (type)
     {
+    case Property::VideoFrameCapture:
+    {
+        const auto *kHandle = static_cast<const RialtoVideoFrameCaptureHandle *>(g_value_get_boxed(value));
+        const auto kCapture = rialto_video_frame_capture_handle_get(kHandle);
+        auto updateCapture = [&](const auto &activeClient)
+        {
+            if (!activeClient->setVideoFrameCapture(kCapture))
+            {
+                GST_WARNING_OBJECT(m_sink, "Cannot change video-frame-capture after the pipeline was committed");
+                return;
+            }
+            std::string rectangle;
+            bool restoreRectangle{false};
+            {
+                std::unique_lock lock{m_propertyMutex};
+                m_videoFrameCapture = kCapture;
+                m_videoFrameCaptureQueued = false;
+                // Retain only accepted values at sink level, across delegate recreation.
+                rialto_mse_base_sink_store_property(RIALTO_MSE_BASE_SINK(m_sink), type, value);
+                if (!kCapture && m_rectangleSettingQueued)
+                {
+                    restoreRectangle = true;
+                    rectangle = m_videoRectangle;
+                    m_rectangleSettingQueued = false;
+                }
+            }
+            if (restoreRectangle)
+                activeClient->setVideoRectangle(rectangle);
+        };
+        applyOrQueue(m_mediaPlayerManager, m_propertyMutex, client, updateCapture,
+                     [&]()
+                     {
+                         m_videoFrameCapture = kCapture;
+                         m_videoFrameCaptureQueued = true;
+                         rialto_mse_base_sink_store_property(RIALTO_MSE_BASE_SINK(m_sink), type, value);
+                     });
+        break;
+    }
     case Property::WindowSet:
     {
         const gchar *rectangle = g_value_get_string(value);
@@ -287,26 +393,24 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
             GST_WARNING_OBJECT(m_sink, "Rectangle string not valid");
             break;
         }
-        std::string videoRectangle{rectangle};
-        bool shouldSetRectangle = false;
+        const std::string videoRectangle{rectangle};
+        auto updateRectangle = [&](const auto &activeClient)
         {
             std::unique_lock lock{m_propertyMutex};
             m_videoRectangle = videoRectangle;
-            if (!client)
+            m_rectangleSettingQueued = static_cast<bool>(m_videoFrameCapture);
+            if (!m_rectangleSettingQueued)
             {
-                GST_DEBUG_OBJECT(m_sink, "Rectangle setting enqueued");
-                m_rectangleSettingQueued = true;
+                lock.unlock();
+                activeClient->setVideoRectangle(videoRectangle);
             }
-            else
-            {
-                shouldSetRectangle = true;
-            }
-        } // lock released here
-
-        if (shouldSetRectangle)
-        {
-            client->setVideoRectangle(videoRectangle);
-        }
+        };
+        applyOrQueue(m_mediaPlayerManager, m_propertyMutex, client, updateRectangle,
+                     [&]()
+                     {
+                         m_videoRectangle = videoRectangle;
+                         m_rectangleSettingQueued = true;
+                     });
         break;
     }
     case Property::MaxVideoWidth:
@@ -329,100 +433,102 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
     case Property::ReportDecodeErrors:
     {
         bool reportDecodeErrors = g_value_get_boolean(value);
-        std::unique_lock lock{m_propertyMutex};
-        m_reportDecodeErrors = reportDecodeErrors;
-        if (!client)
-        {
-            GST_DEBUG_OBJECT(m_sink, "Report decode errors setting enqueued");
-            m_reportDecodeErrorsQueued = true;
-        }
-        else
-        {
-            lock.unlock();
-            if (!client->setReportDecodeErrors(m_sourceId, reportDecodeErrors))
+        applyOrQueue(
+            m_mediaPlayerManager, m_propertyMutex, client,
+            [&](const auto &activeClient)
             {
-                GST_ERROR_OBJECT(m_sink, "Could not set report-decode-errors");
-            }
-        }
+                {
+                    std::unique_lock lock{m_propertyMutex};
+                    m_reportDecodeErrors = reportDecodeErrors;
+                }
+                if (!activeClient->setReportDecodeErrors(m_sourceId, reportDecodeErrors))
+                {
+                    GST_ERROR_OBJECT(m_sink, "Could not set report-decode-errors");
+                }
+            },
+            [&]()
+            {
+                GST_DEBUG_OBJECT(m_sink, "Report decode errors setting enqueued");
+                m_reportDecodeErrors = reportDecodeErrors;
+                m_reportDecodeErrorsQueued = true;
+            });
         break;
     }
     case Property::ImmediateOutput:
     {
         bool immediateOutput = (g_value_get_boolean(value) != FALSE);
-        bool shouldSetImmediateOutput = false;
-        {
-            std::unique_lock lock{m_propertyMutex};
-            m_immediateOutput = immediateOutput;
-            setParkImmediateOutput(immediateOutput);
-            if (!client)
+        applyOrQueue(
+            m_mediaPlayerManager, m_propertyMutex, client,
+            [&](const auto &activeClient)
+            {
+                {
+                    std::unique_lock lock{m_propertyMutex};
+                    m_immediateOutput = immediateOutput;
+                    setParkImmediateOutput(immediateOutput);
+                }
+                if (!activeClient->setImmediateOutput(m_sourceId, immediateOutput))
+                {
+                    GST_ERROR_OBJECT(m_sink, "Could not set immediate-output");
+                }
+            },
+            [&]()
             {
                 GST_DEBUG_OBJECT(m_sink, "Immediate output setting enqueued");
+                m_immediateOutput = immediateOutput;
+                setParkImmediateOutput(immediateOutput);
                 m_immediateOutputQueued = true;
-            }
-            else
-            {
-                shouldSetImmediateOutput = true;
-            }
-        } // lock released here
-
-        if (shouldSetImmediateOutput)
-        {
-            if (!client->setImmediateOutput(m_sourceId, immediateOutput))
-            {
-                GST_ERROR_OBJECT(m_sink, "Could not set immediate-output");
-            }
-        }
+            });
         break;
     }
     case Property::SyncmodeStreaming:
     {
         bool syncmodeStreaming = (g_value_get_boolean(value) != FALSE);
-        bool shouldSetSyncMode = false;
-        {
-            std::unique_lock lock{m_propertyMutex};
-            m_syncmodeStreaming = syncmodeStreaming;
-            if (!client)
+        applyOrQueue(
+            m_mediaPlayerManager, m_propertyMutex, client,
+            [&](const auto &activeClient)
+            {
+                {
+                    std::unique_lock lock{m_propertyMutex};
+                    m_syncmodeStreaming = syncmodeStreaming;
+                }
+                if (!activeClient->setStreamSyncMode(m_sourceId, syncmodeStreaming))
+                {
+                    GST_ERROR_OBJECT(m_sink, "Could not set syncmode-streaming");
+                }
+            },
+            [&]()
             {
                 GST_DEBUG_OBJECT(m_sink, "Syncmode streaming setting enqueued");
+                m_syncmodeStreaming = syncmodeStreaming;
                 m_syncmodeStreamingQueued = true;
-            }
-            else
-            {
-                shouldSetSyncMode = true;
-            }
-        } // lock released here
-
-        if (shouldSetSyncMode)
-        {
-            if (!client->setStreamSyncMode(m_sourceId, syncmodeStreaming))
-            {
-                GST_ERROR_OBJECT(m_sink, "Could not set syncmode-streaming");
-            }
-        }
+            });
         break;
     }
     case Property::ShowVideoWindow:
     {
         bool videoMute = (g_value_get_boolean(value) == FALSE);
-        bool shouldSetMute = false;
-        {
-            std::unique_lock lock{m_propertyMutex};
-            m_videoMute = videoMute;
-            if (!client || !m_sourceAttached)
+        applyOrQueue(
+            m_mediaPlayerManager, m_propertyMutex, client,
+            [&](const auto &activeClient)
+            {
+                {
+                    std::unique_lock lock{m_propertyMutex};
+                    m_videoMute = videoMute;
+                    if (!m_sourceAttached)
+                    {
+                        GST_DEBUG_OBJECT(m_sink, "Show video window setting enqueued");
+                        m_videoMuteQueued = true;
+                        return;
+                    }
+                }
+                activeClient->setMute(videoMute, m_sourceId);
+            },
+            [&]()
             {
                 GST_DEBUG_OBJECT(m_sink, "Show video window setting enqueued");
+                m_videoMute = videoMute;
                 m_videoMuteQueued = true;
-            }
-            else
-            {
-                shouldSetMute = true;
-            }
-        } // lock released here
-
-        if (shouldSetMute)
-        {
-            client->setMute(videoMute, m_sourceId);
-        }
+            });
         break;
     }
     default:

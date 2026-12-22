@@ -21,6 +21,11 @@
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSEVideoSink.h"
 #include "RialtoGstTest.h"
+#include "RialtoVideoFrameCaptureHandle.h"
+#include "VideoFrameCaptureMock.h"
+
+#include <future>
+#include <thread>
 
 using firebolt::rialto::IMediaPipelineCapabilitiesFactory;
 using firebolt::rialto::MediaPipelineCapabilitiesFactoryMock;
@@ -1025,5 +1030,324 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldSendQosEvent)
     setNullState(pipeline, kSourceId);
 
     gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+namespace
+{
+std::shared_ptr<firebolt::rialto::IVideoFrameCapture> getCapture(GstElement *sink)
+{
+    RialtoVideoFrameCaptureHandle *handle{nullptr};
+    g_object_get(sink, "video-frame-capture", &handle, nullptr);
+    auto capture = rialto_video_frame_capture_handle_get(handle);
+    if (handle)
+        g_boxed_free(RIALTO_TYPE_VIDEO_FRAME_CAPTURE_HANDLE, handle);
+    return capture;
+}
+
+void setCapture(GstElement *sink, const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture)
+{
+    RialtoVideoFrameCaptureHandle *handle = capture ? rialto_video_frame_capture_handle_new(capture) : nullptr;
+    g_object_set(sink, "video-frame-capture", handle, nullptr);
+    if (handle)
+        g_boxed_free(RIALTO_TYPE_VIDEO_FRAME_CAPTURE_HANDLE, handle);
+}
+} // namespace
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldSetAndGetVideoFrameCaptureAndDropItOnDispose)
+{
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> capture{
+        std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink); // the client is connected; nothing is committed yet
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+
+    EXPECT_EQ(getCapture(sink), nullptr);
+    setCapture(sink, capture);
+    EXPECT_EQ(getCapture(sink), capture);
+    EXPECT_GE(capture.use_count(), 2); // the sink holds a reference
+
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(_)).WillOnce(Return(true)); // at commit
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+    EXPECT_EQ(capture.use_count(), 1); // dropped with the sink and its client
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldRejectVideoFrameCaptureAfterCommit)
+{
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> first{
+        std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> second{
+        std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+    setCapture(GST_ELEMENT_CAST(videoSink), first);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(_)).WillOnce(Return(true)); // at commit
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps); // commits
+    gst_caps_unref(caps);
+
+    setCapture(GST_ELEMENT_CAST(videoSink), second); // refused with a warning
+    EXPECT_EQ(getCapture(GST_ELEMENT_CAST(videoSink)), first);
+    EXPECT_EQ(second.use_count(), 1);
+    setCapture(GST_ELEMENT_CAST(videoSink), nullptr); // clearing is refused too
+    EXPECT_EQ(getCapture(GST_ELEMENT_CAST(videoSink)), first);
+
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldQueueVideoFrameCaptureBelowPausedAndDropItOnDispose)
+{
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> capture{
+        std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+
+    setCapture(GST_ELEMENT_CAST(videoSink), capture);
+    EXPECT_EQ(getCapture(GST_ELEMENT_CAST(videoSink)), capture);
+
+    gst_element_set_state(GST_ELEMENT_CAST(videoSink), GST_STATE_NULL);
+    gst_object_unref(videoSink);
+    EXPECT_EQ(capture.use_count(), 1);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldStoreButNotSetRectangleWhileCaptureIsSet)
+{
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> capture{
+        std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+
+    // exactly one window update: the one made without a capture
+    EXPECT_CALL(m_mediaPipelineMock, setVideoWindow(20, 40, 640, 480)).WillOnce(Return(true));
+
+    // with a capture: stored and readable, no setVideoWindow
+    setCapture(GST_ELEMENT_CAST(videoSink), capture);
+    g_object_set(videoSink, "rectangle", kCustomWindowSet.c_str(), nullptr);
+    gchar *rectangle{nullptr};
+    g_object_get(videoSink, "rectangle", &rectangle, nullptr);
+    ASSERT_TRUE(rectangle);
+    EXPECT_EQ(std::string(rectangle), kCustomWindowSet);
+    g_free(rectangle);
+
+    // Clearing capture restores the stored rectangle without another rectangle setter.
+    setCapture(GST_ELEMENT_CAST(videoSink), nullptr);
+    rectangle = nullptr;
+    g_object_get(videoSink, "rectangle", &rectangle, nullptr);
+    ASSERT_TRUE(rectangle);
+    EXPECT_EQ(std::string(rectangle), kCustomWindowSet);
+    g_free(rectangle);
+
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldNotSetQueuedRectangleWhenCaptureIsSet)
+{
+    std::shared_ptr<firebolt::rialto::IVideoFrameCapture> capture{
+        std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    // both set before the client connects
+    g_object_set(videoSink, "rectangle", kCustomWindowSet.c_str(), nullptr);
+    setCapture(GST_ELEMENT_CAST(videoSink), capture);
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    EXPECT_CALL(m_mediaPipelineMock, setVideoWindow(_, _, _, _)).Times(0);
+    setPausedState(pipeline, videoSink);
+
+    gchar *rectangle{nullptr};
+    g_object_get(videoSink, "rectangle", &rectangle, nullptr);
+    ASSERT_TRUE(rectangle);
+    EXPECT_EQ(std::string(rectangle), kCustomWindowSet);
+    g_free(rectangle);
+
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(_)).WillOnce(Return(true)); // at commit
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldRestoreQueuedRectangleWhenCaptureIsClearedBeforeClientConnects)
+{
+    const auto capture{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+    setCapture(sink, capture);
+    g_object_set(sink, "rectangle", kCustomWindowSet.c_str(), nullptr);
+    setCapture(sink, nullptr);
+
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    EXPECT_CALL(m_mediaPipelineMock, setVideoWindow(20, 40, 640, 480)).WillOnce(Return(true));
+    setPausedState(pipeline, videoSink);
+    gchar *rectangle{nullptr};
+    g_object_get(sink, "rectangle", &rectangle, nullptr);
+    EXPECT_STREQ(rectangle, kCustomWindowSet.c_str());
+    g_free(rectangle);
+
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldPreserveCaptureAcrossRestartAndAllowClearingItInNull)
+{
+    const auto capture{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+    setCapture(sink, capture);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(sink, GST_STATE_NULL));
+    EXPECT_EQ(getCapture(sink), capture);
+
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(sink, GST_STATE_READY));
+    EXPECT_EQ(getCapture(sink), capture);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(sink, GST_STATE_NULL));
+    setCapture(sink, nullptr);
+    EXPECT_EQ(getCapture(sink), nullptr);
+    EXPECT_EQ(capture.use_count(), 1);
+    gst_object_unref(sink);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldAttachPreservedCaptureAfterRestart)
+{
+    const auto capture{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+    setCapture(sink, capture);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(sink, GST_STATE_NULL));
+
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(testing::Eq(capture))).WillOnce(Return(true));
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    EXPECT_EQ(getCapture(sink), capture);
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+    EXPECT_EQ(capture.use_count(), 1);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldAllowReentrantCaptureUpdatesWhileRestoringRectangle)
+{
+    const auto first{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    const auto second{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+    setCapture(sink, first);
+    g_object_set(sink, "rectangle", kCustomWindowSet.c_str(), nullptr);
+
+    EXPECT_CALL(m_mediaPipelineMock, setVideoWindow(20, 40, 640, 480))
+        .WillOnce(testing::Invoke(
+            [&]()
+            {
+                EXPECT_EQ(getCapture(sink), nullptr);
+                setCapture(sink, second);
+                EXPECT_EQ(getCapture(sink), second);
+                return true;
+            }));
+    setCapture(sink, nullptr);
+    EXPECT_EQ(getCapture(sink), second);
+
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(testing::Eq(second))).WillOnce(Return(true));
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldKeepConcurrentCaptureUpdatesConsistentWithCommit)
+{
+    const auto first{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    const auto second{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+    std::promise<void> start;
+    const auto ready{start.get_future().share()};
+    auto update = [&](const std::shared_ptr<firebolt::rialto::IVideoFrameCapture> &capture)
+    {
+        ready.wait();
+        for (int i = 0; i < 50; ++i)
+            setCapture(sink, capture);
+    };
+    std::thread firstSetter{update, first};
+    std::thread secondSetter{update, second};
+    start.set_value();
+    firstSetter.join();
+    secondSetter.join();
+
+    const auto reportedCapture{getCapture(sink)};
+    ASSERT_NE(reportedCapture, nullptr);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(reportedCapture)).WillOnce(Return(true));
+    allSourcesWillBeAttached();
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    setNullState(pipeline, kSourceId);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseVideoSinkTests, ShouldAllowCaptureReadsFromQueuedPropertyCallbacks)
+{
+    const auto capture{std::make_shared<testing::NiceMock<firebolt::rialto::VideoFrameCaptureMock>>()};
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *sink = GST_ELEMENT_CAST(videoSink);
+    setCapture(sink, capture);
+    g_object_set(sink, "immediate-output", TRUE, nullptr);
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+    setPausedState(pipeline, videoSink);
+
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    EXPECT_CALL(m_mediaPipelineMock, attachVideoFrameCapture(testing::Eq(capture))).WillOnce(Return(true));
+    allSourcesWillBeAttached();
+    EXPECT_CALL(m_mediaPipelineMock, setImmediateOutput(kSourceId, true))
+        .WillOnce(testing::Invoke(
+            [&]()
+            {
+                EXPECT_EQ(getCapture(sink), capture);
+                return true;
+            }));
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+    gst_caps_unref(caps);
+    setNullState(pipeline, kSourceId);
     gst_object_unref(pipeline);
 }

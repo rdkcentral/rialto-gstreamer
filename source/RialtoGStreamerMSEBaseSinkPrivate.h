@@ -26,6 +26,7 @@
 #include "IPlaybackDelegate.h"
 #include "MediaPlayerManager.h"
 #include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -56,6 +57,9 @@ struct _RialtoMSEBaseSinkPrivate
     std::mutex m_sinkMutex;
     std::shared_ptr<IPlaybackDelegate> m_delegate{nullptr};
     std::map<IPlaybackDelegate::Property, GValue> m_queuedProperties{};
+    // Bumped on every write of a queued value, so delegate initialisation can tell which ones it still has to replay.
+    std::map<IPlaybackDelegate::Property, std::uint64_t> m_queuedVersions{};
+    std::uint64_t m_queuedVersionCounter{0};
     std::atomic<PlaybackMode> m_playbackMode{PlaybackMode::Pull};
 };
 G_END_DECLS
