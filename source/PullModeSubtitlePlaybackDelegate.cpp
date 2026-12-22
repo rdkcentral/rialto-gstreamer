@@ -33,10 +33,27 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        m_attachmentFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
+        std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+        if (!client)
+        {
+            return GST_STATE_CHANGE_FAILURE;
+        }
+        m_subtitleGeneration = client->reactivateSubtitleSink(RIALTO_MSE_BASE_SINK(m_sink));
+        break;
+    }
+    case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+    case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
+    {
+        if (!m_sourceAttached)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     }
     default:
         break;
@@ -48,11 +65,38 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+    {
+        if (!m_sourceAttached)
+        {
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink), m_subtitleGeneration);
+            }
+            m_attachmentFailed = true;
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isEos = true;
+            }
+            if (!completePausedTransition())
+            {
+                GstState currentState{GST_STATE(m_sink)};
+                if (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING)
+                {
+                    handleEos();
+                }
+            }
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
+    }
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached)
+        if (m_sourceAttached || m_attachmentFailed)
         {
             GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
             break;
@@ -68,6 +112,9 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                     PullModePlaybackDelegate::shared_from_this())))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                m_attachmentFailed = true;
+                // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
+                completePausedTransition();
             }
             else
             {
@@ -105,6 +152,14 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         else
         {
             GST_ERROR_OBJECT(m_sink, "Failed to create SUBTITLE source");
+            m_attachmentFailed = true;
+            std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
+            if (client)
+            {
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink), m_subtitleGeneration);
+            }
+            // Keep unavailable subtitle local and finish pending READY->PAUSED transition.
+            completePausedTransition();
         }
 
         break;

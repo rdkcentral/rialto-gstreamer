@@ -46,4 +46,6 @@ private:
     bool m_isMuteQueued{false};
     uint32_t m_videoId{0};
     std::optional<int64_t> m_queuedOffset{};
+    std::atomic<bool> m_attachmentFailed{false};
+    uint64_t m_subtitleGeneration{0};
 };
