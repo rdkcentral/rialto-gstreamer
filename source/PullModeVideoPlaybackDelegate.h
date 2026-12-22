@@ -19,6 +19,7 @@
 #pragma once
 
 #include "PullModePlaybackDelegate.h"
+#include <atomic>
 #include <mutex>
 
 class PullModeVideoPlaybackDelegate : public PullModePlaybackDelegate
@@ -43,17 +44,17 @@ private:
 
     std::string m_videoRectangle{"0,0,1920,1080"};
     bool m_rectangleSettingQueued{false};
-    uint64_t m_rectangleGeneration{0};
+    std::atomic<uint64_t> m_rectangleGeneration{0};
     bool m_immediateOutput{false};
     bool m_immediateOutputQueued{false};
-    uint64_t m_immediateOutputGeneration{0};
+    std::atomic<uint64_t> m_immediateOutputGeneration{0};
     bool m_reportDecodeErrors{false};
     bool m_reportDecodeErrorsQueued{false};
-    uint64_t m_reportDecodeErrorsGeneration{0};
+    std::atomic<uint64_t> m_reportDecodeErrorsGeneration{0};
     bool m_syncmodeStreaming{false};
     bool m_syncmodeStreamingQueued{false};
-    uint64_t m_syncmodeStreamingGeneration{0};
+    std::atomic<uint64_t> m_syncmodeStreamingGeneration{0};
     bool m_videoMute{false};
     bool m_videoMuteQueued{false};
-    uint64_t m_videoMuteGeneration{0};
+    std::atomic<uint64_t> m_videoMuteGeneration{0};
 };
