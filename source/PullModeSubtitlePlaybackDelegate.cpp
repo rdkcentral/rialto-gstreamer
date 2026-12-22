@@ -171,12 +171,12 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                         {
                             std::lock_guard<std::mutex> lock(m_propertyMutex);
                             isMuted = m_isMuted.load();
-                            muteGeneration = m_muteGeneration;
+                            muteGeneration = m_muteGeneration.load();
                             m_isMuteQueued = false;
                         }
                         client->setMute(isMuted, m_sourceId);
                         std::lock_guard<std::mutex> lock(m_propertyMutex);
-                        if (muteGeneration == m_muteGeneration)
+                        if (muteGeneration == m_muteGeneration.load())
                         {
                             break;
                         }
@@ -357,7 +357,7 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             std::unique_lock lock{m_propertyMutex};
             m_isMuted = g_value_get_boolean(value);
             isMuted = m_isMuted.load();
-            ++m_muteGeneration;
+            m_muteGeneration.fetch_add(1);
             if (!client || !m_sourceAttached)
             {
                 m_isMuteQueued = true;
