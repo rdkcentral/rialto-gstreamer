@@ -17,6 +17,7 @@
  */
 
 #include "Matchers.h"
+#include "PullModeSubtitlePlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
@@ -110,6 +111,101 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithTtml)
 
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemainPlayableWhenSubtitleAttachmentFails)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    allSourcesWillBeAttached();
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+
+    for (uint32_t i = 0; i < 25; ++i)
+    {
+        EXPECT_EQ(GST_FLOW_OK,
+                  rialto_mse_base_sink_chain(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_buffer_new()));
+    }
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_start()));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_stop(TRUE)));
+    ASSERT_NE(sink->priv->m_delegate, nullptr);
+    sink->priv->m_delegate->handleEos();
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+
+    setNullState(pipeline, -1);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionAndPostEosAfterAttachmentFails)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    GstCaps *caps{createDefaultCaps()};
+
+    load(pipeline);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).Times(testing::AtLeast(0));
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(testing::AtLeast(0));
+
+    GST_STATE_LOCK(sink);
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_caps(caps)));
+    EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_eos()));
+    GST_STATE_UNLOCK(sink);
+
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    GstState currentState{GST_STATE_NULL};
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
+
+    setNullState(pipeline, -1);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithApplicationSubtitleCc)
+{
+    const auto kExpectedSource{firebolt::rialto::IMediaPipeline::MediaSourceSubtitle{"text/cc", ""}};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    const int32_t kSourceId{subtitleSourceWillBeAttached(kExpectedSource)};
+    allSourcesWillBeAttached();
+
+    GstCaps *caps{gst_caps_new_empty_simple("application/x-subtitle-cc")};
+    setCaps(sink, caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreUnknownDelegateProperty)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    auto delegate = std::make_shared<PullModeSubtitlePlaybackDelegate>(GST_ELEMENT_CAST(sink));
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_BOOLEAN);
+
+    delegate->getProperty(static_cast<IPlaybackDelegate::Property>(999), &value);
+
+    g_value_unset(&value);
+    gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+    gst_object_unref(sink);
 }
 
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithVtt)
