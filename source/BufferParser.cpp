@@ -41,6 +41,7 @@ std::unique_ptr<IMediaPipeline::MediaSegment> BufferParser::parseBuffer(const Gs
 
     mseData->setData(map.size, map.data);
 
+    mseData->setBufferFlags(GST_BUFFER_FLAGS(buffer));
     addCodecDataToSegment(mseData, structure);
     addProtectionMetadataToSegment(mseData, buffer, map, structure);
     addDisplayOffsetToSegment(mseData, GST_BUFFER_OFFSET(buffer));
