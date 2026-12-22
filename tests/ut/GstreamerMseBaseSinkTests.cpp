@@ -216,7 +216,7 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldSendEos)
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseBaseSinkTests, ShouldSendErrorWhenEosIsReportedInWrongState)
+TEST_F(GstreamerMseBaseSinkTests, ShouldCompletePendingPauseWhenEosFollowsImmediately)
 {
     RialtoMSEBaseSink *audioSink = createAudioSink();
     GstElement *pipeline = createPipelineWithSink(audioSink);
@@ -228,9 +228,17 @@ TEST_F(GstreamerMseBaseSinkTests, ShouldSendErrorWhenEosIsReportedInWrongState)
     GstCaps *caps{createAudioCaps()};
     setCaps(audioSink, caps);
 
+    sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::PAUSED);
     sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::END_OF_STREAM);
-    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ERROR));
 
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    setPlayingState(pipeline);
+    sendPlaybackStateNotification(audioSink, firebolt::rialto::PlaybackState::PLAYING);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
+
+    pipelineWillGoToPausedState(audioSink);
     setNullState(pipeline, kSourceId);
 
     gst_caps_unref(caps);

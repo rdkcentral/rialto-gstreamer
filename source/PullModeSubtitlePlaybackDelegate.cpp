@@ -33,11 +33,43 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        if (m_attachFailed)
+        {
+            {
+                std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
+                std::lock_guard<std::mutex> sinkLock(m_sinkMutex);
+                m_transitionGeneration.fetch_add(1);
+                m_isTeardown = false;
+                m_isSinkFlushOngoing = false;
+                m_isServerFlushOngoing = false;
+            }
+            if (std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient())
+            {
+                client->setStopping(false);
+                client->markSubtitleUnavailable(RIALTO_MSE_BASE_SINK(m_sink));
+            }
+            return GST_STATE_CHANGE_SUCCESS;
+        }
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
+        break;
     }
+    case GST_STATE_CHANGE_PAUSED_TO_READY:
+        if (m_sourceAttached)
+        {
+            m_attachAttempted = false;
+            m_attachFailed = false;
+        }
+        break;
+    case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+    case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
+        if (m_attachFailed)
+        {
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     default:
         break;
     }
@@ -48,15 +80,49 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_EOS:
+        if (m_attachFailed.load())
+        {
+            uint64_t eosGeneration{0};
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+                m_isEos = true;
+            }
+            completePausedTransitionAndHandleEos(eosGeneration);
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
+    case GST_EVENT_FLUSH_STOP:
+        if (m_attachFailed.load())
+        {
+            gboolean resetTime{FALSE};
+            gst_event_parse_flush_stop(event, &resetTime);
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_isSinkFlushOngoing = false;
+                m_isServerFlushOngoing = false;
+                m_isTimeResetOngoing = false;
+            }
+            if (resetTime)
+            {
+                gst_element_post_message(m_sink, gst_message_new_reset_time(GST_OBJECT_CAST(m_sink), 0));
+            }
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached)
+        if (m_sourceAttached || m_attachAttempted)
         {
-            GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
+            GST_INFO_OBJECT(m_sink, "Source attachment already attempted. Skip calling attachSource");
             break;
         }
+        m_attachAttempted = true;
 
         GST_INFO_OBJECT(m_sink, "Attaching SUBTITLE source with caps %" GST_PTR_FORMAT, caps);
 
@@ -68,6 +134,8 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                     PullModePlaybackDelegate::shared_from_this())))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                m_attachFailed = true;
+                handleStateChanged(firebolt::rialto::PlaybackState::PAUSED);
             }
             else
             {
@@ -311,4 +379,29 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
     }
 
     return nullptr;
+}
+
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (m_attachFailed.load())
+    {
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
+    return PullModePlaybackDelegate::handleBuffer(buffer);
+}
+
+void PullModeSubtitlePlaybackDelegate::handleEos()
+{
+    if (m_attachFailed.load())
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_isEos = true;
+        if (!m_isTeardown && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+        {
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+        }
+        return;
+    }
+    PullModePlaybackDelegate::handleEos();
 }
