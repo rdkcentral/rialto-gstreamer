@@ -697,11 +697,15 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePausedTransitionAfterFailedA
     setCaps(sink, caps);
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_stop(FALSE)));
 
-    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    GstMessage *completionMessage{
+        getMessage(pipeline, static_cast<GstMessageType>(GST_MESSAGE_ASYNC_DONE | GST_MESSAGE_ERROR))};
+    ASSERT_NE(completionMessage, nullptr);
+    EXPECT_EQ(GST_MESSAGE_TYPE(completionMessage), GST_MESSAGE_ASYNC_DONE);
+    gst_message_unref(completionMessage);
+
     GstState currentState{GST_STATE_NULL};
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
     EXPECT_EQ(GST_STATE_PAUSED, currentState);
-    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
 
     stopPipelineWithoutSubtitleSource(pipeline);
     gst_caps_unref(caps);
