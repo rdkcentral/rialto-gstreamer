@@ -1105,6 +1105,14 @@ void PullModePlaybackDelegate::flushServer(bool resetTime)
         return;
     }
 
+    if (!m_sourceAttached)
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_isServerFlushOngoing = false;
+        m_isTimeResetOngoing = false;
+        return;
+    }
+
     {
         std::unique_lock<std::mutex> lock(m_sinkMutex);
         m_isServerFlushOngoing = true;

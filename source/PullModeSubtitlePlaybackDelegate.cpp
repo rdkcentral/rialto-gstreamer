@@ -67,7 +67,8 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
 
 gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, GstEvent *event)
 {
-    switch (GST_EVENT_TYPE(event))
+    const GstEventType eventType{GST_EVENT_TYPE(event)};
+    switch (eventType)
     {
     case GST_EVENT_EOS:
         if (isAttachmentFailed() || !m_sourceAttached)
@@ -264,7 +265,12 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     default:
         break;
     }
-    return PullModePlaybackDelegate::handleEvent(pad, parent, event);
+    const gboolean result{PullModePlaybackDelegate::handleEvent(pad, parent, event)};
+    if (result && eventType == GST_EVENT_FLUSH_STOP && isAttachmentFailed())
+    {
+        completePausedTransition();
+    }
+    return result;
 }
 
 void PullModeSubtitlePlaybackDelegate::getProperty(const Property &type, GValue *value)
