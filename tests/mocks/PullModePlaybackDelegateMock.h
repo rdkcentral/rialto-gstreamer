@@ -23,6 +23,7 @@ class PullModePlaybackDelegateMock : public IPullModePlaybackDelegate
 {
 public:
     MOCK_METHOD(void, setSourceId, (int32_t sourceId), (override));
+    MOCK_METHOD(void, setSourceAttached, (bool attached), (override));
     MOCK_METHOD(void, handleEos, (), (override));
     MOCK_METHOD(void, handleFlushCompleted, (), (override));
     MOCK_METHOD(void, handleStateChanged, (firebolt::rialto::PlaybackState state), (override));

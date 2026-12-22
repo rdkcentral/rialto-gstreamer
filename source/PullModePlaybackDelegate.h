@@ -47,6 +47,7 @@ public:
     void createControlBackend();
 
     void setSourceId(int32_t sourceId) override;
+    void setSourceAttached(bool attached) override;
 
     void handleEos() override;
     void handleFlushCompleted() override;
@@ -73,6 +74,9 @@ public:
 
 protected:
     bool attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth = 0, const uint32_t maxVideoHeight = 0);
+    bool completePausedTransition();
+    void invalidatePausedTransition();
+    void clearBuffers();
 
 private:
     void clearBuffersUnlocked();
@@ -107,6 +111,7 @@ protected:
     bool m_isServerFlushOngoing{false};
     bool m_isTimeResetOngoing{false};
     std::atomic<bool> m_isStateCommitNeeded{false};
+    std::atomic<uint64_t> m_pausedTransitionGeneration{0};
     mutable std::mutex m_sinkMutex{};
 
     std::condition_variable m_needDataCondVariable{};
