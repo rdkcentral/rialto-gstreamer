@@ -310,7 +310,6 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
 
         {
-            std::lock_guard<std::mutex> publishLock(m_eosPublishMutex);
             std::lock_guard<std::mutex> attachmentLock(m_attachmentMutex);
             std::unique_lock<std::mutex> lock(m_sinkMutex);
             if (m_sourceAttached)
