@@ -259,6 +259,38 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithQueuedProperties)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldApplyLatestMuteValueWhenUpdatedDuringReplay)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    g_object_set(sink, "mute", TRUE, nullptr);
+    setPausedState(pipeline, sink);
+    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, TRUE))
+        .WillOnce(Invoke(
+            [&]()
+            {
+                g_object_set(sink, "mute", FALSE, nullptr);
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, FALSE)).Times(2).WillRepeatedly(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, getMute(kSourceId, _)).WillOnce(DoAll(SetArgReferee<1>(false), Return(true)));
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    gboolean mute{TRUE};
+    g_object_get(sink, "mute", &mute, nullptr);
+    EXPECT_FALSE(mute);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMuteProperty)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();

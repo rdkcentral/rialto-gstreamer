@@ -153,12 +153,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 m_sourceAttached = true;
                 bool isMuteQueued{false};
-                bool isMuted{false};
                 std::optional<int64_t> queuedOffset;
                 {
                     std::lock_guard<std::mutex> lock(m_propertyMutex);
                     isMuteQueued = m_isMuteQueued;
-                    isMuted = m_isMuted.load();
                     queuedOffset = m_queuedOffset;
                     m_isMuteQueued = false;
                     m_queuedOffset.reset();
@@ -166,7 +164,23 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 
                 if (isMuteQueued)
                 {
-                    client->setMute(isMuted, m_sourceId);
+                    for (;;)
+                    {
+                        bool isMuted{false};
+                        uint64_t muteGeneration{0};
+                        {
+                            std::lock_guard<std::mutex> lock(m_propertyMutex);
+                            isMuted = m_isMuted.load();
+                            muteGeneration = m_muteGeneration;
+                            m_isMuteQueued = false;
+                        }
+                        client->setMute(isMuted, m_sourceId);
+                        std::lock_guard<std::mutex> lock(m_propertyMutex);
+                        if (muteGeneration == m_muteGeneration)
+                        {
+                            break;
+                        }
+                    }
                 }
 
                 if (queuedOffset)
@@ -343,6 +357,7 @@ void PullModeSubtitlePlaybackDelegate::setProperty(const Property &type, const G
             std::unique_lock lock{m_propertyMutex};
             m_isMuted = g_value_get_boolean(value);
             isMuted = m_isMuted.load();
+            ++m_muteGeneration;
             if (!client || !m_sourceAttached)
             {
                 m_isMuteQueued = true;

@@ -46,6 +46,7 @@ private:
     bool m_isTextTrackIdentifierQueued{false};
     std::atomic<bool> m_isMuted{false};
     bool m_isMuteQueued{false};
+    uint64_t m_muteGeneration{0};
     uint32_t m_videoId{0};
     std::optional<int64_t> m_queuedOffset{};
     bool m_isSourceAttachmentInProgress{false};
