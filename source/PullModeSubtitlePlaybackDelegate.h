@@ -31,15 +31,24 @@ public:
 
     GstStateChangeReturn changeState(GstStateChange transition) override;
     gboolean handleEvent(GstPad *pad, GstObject *parent, GstEvent *event) override;
+    GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     void getProperty(const Property &type, GValue *value) override;
     void setProperty(const Property &type, const GValue *value) override;
     void handleQos(uint64_t processed, uint64_t dropped) const override;
 
 private:
+    bool isAttachmentFailed() const;
+    void notifyAttachmentUnavailable();
     std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
 
 private:
     mutable std::mutex m_mutex;
+    mutable std::mutex m_controlDispatchMutex;
+    std::atomic<uint64_t> m_muteControlSequence{0};
+    std::atomic<uint64_t> m_textTrackControlSequence{0};
+    std::atomic<uint64_t> m_offsetControlSequence{0};
+    std::atomic<bool> m_attachmentFailed{false};
+    bool m_isLocalEos{false};
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
     std::atomic<bool> m_isMuted{false};

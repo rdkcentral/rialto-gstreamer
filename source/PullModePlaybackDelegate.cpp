@@ -97,6 +97,12 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
     clearBuffersUnlocked();
 }
 
+void PullModePlaybackDelegate::clearBuffers()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    clearBuffersUnlocked();
+}
+
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
@@ -114,6 +120,11 @@ void PullModePlaybackDelegate::clearBuffersUnlocked()
 void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
 {
     m_sourceId = sourceId;
+}
+
+void PullModePlaybackDelegate::setSourceAttached(bool attached)
+{
+    m_sourceAttached = attached;
 }
 
 void PullModePlaybackDelegate::handleEos()
@@ -291,6 +302,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
 
         client->setStopping(true);
+        invalidatePausedTransition();
 
         if (m_isStateCommitNeeded)
         {
@@ -298,7 +310,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId);
+        if (m_sourceAttached)
+        {
+            client->removeSource(m_sourceId);
+        }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
@@ -345,6 +360,51 @@ void PullModePlaybackDelegate::postAsyncDone()
 {
     m_isStateCommitNeeded = false;
     gst_element_post_message(m_sink, gst_message_new_async_done(GST_OBJECT_CAST(m_sink), GST_CLOCK_TIME_NONE));
+}
+
+void PullModePlaybackDelegate::invalidatePausedTransition()
+{
+    m_pausedTransitionGeneration++;
+}
+
+bool PullModePlaybackDelegate::completePausedTransition()
+{
+    if (!m_isStateCommitNeeded.load() || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    {
+        postAsyncDone();
+        return false;
+    }
+
+    struct CallbackData
+    {
+        std::shared_ptr<PullModePlaybackDelegate> delegate;
+        uint64_t generation;
+    };
+    const uint64_t generation = m_pausedTransitionGeneration.load();
+    auto *callbackData = new CallbackData{shared_from_this(), generation};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto *data = static_cast<CallbackData *>(userData);
+            GST_STATE_LOCK(element);
+            const bool shouldContinue{data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
+                                      data->delegate->m_isStateCommitNeeded.load() &&
+                                      GST_STATE(element) == GST_STATE_READY &&
+                                      GST_STATE_NEXT(element) == GST_STATE_PAUSED};
+            if (shouldContinue)
+            {
+                // Clear the flag before continuing, because continuing may chain a new async transition
+                // (e.g. PAUSED->PLAYING) that sets it again and must not be cleared afterwards.
+                data->delegate->m_isStateCommitNeeded = false;
+                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                gst_element_post_message(element,
+                                         gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
+            }
+            GST_STATE_UNLOCK(element);
+        },
+        callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
+    return true;
 }
 
 void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *value)

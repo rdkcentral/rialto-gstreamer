@@ -35,6 +35,7 @@
 #include <array>
 #include <chrono>
 #include <future>
+#include <thread>
 
 using firebolt::rialto::MediaSourceMock;
 using firebolt::rialto::client::MediaPlayerClientBackendMock;
@@ -299,7 +300,10 @@ public:
         expectCallInEventLoop();
         EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(true));
         if (!delegate)
+        {
             EXPECT_CALL(*m_delegateMock, setSourceId(id));
+            EXPECT_CALL(*m_delegateMock, setSourceAttached(true));
+        }
         EXPECT_TRUE(m_sut->attachSource(mediaSource, sink, delegate ? delegate : m_delegateMock));
         return id;
     }
@@ -696,20 +700,6 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
 
     std::promise<void> start;
     const auto ready = start.get_future().share();
-    const auto query = [&]()
-    {
-        ready.wait();
-        bool success{true};
-        for (unsigned i = 0; i < kIterations; ++i)
-        {
-            firebolt::rialto::VideoFrameCounters actual{};
-            const auto result = m_sut->getFrameCounters(sourceId, actual);
-            success &= result && actual.renderedFrames == expected.renderedFrames &&
-                       actual.droppedFrames == expected.droppedFrames &&
-                       actual.corruptedFrames == expected.corruptedFrames;
-        }
-        return success;
-    };
     const auto push = [&](unsigned offset)
     {
         ready.wait();
@@ -726,15 +716,47 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
             m_sut->notifyMetric(event);
         }
     };
-    auto firstQuery = std::async(std::launch::async, query);
-    auto secondQuery = std::async(std::launch::async, query);
-    auto firstPush = std::async(std::launch::async, push, 0u);
-    auto secondPush = std::async(std::launch::async, push, kIterations);
+    bool firstQuerySuccess{false};
+    bool secondQuerySuccess{false};
+    std::thread firstQueryThread(
+        [&]()
+        {
+            ready.wait();
+            bool success{true};
+            for (unsigned i = 0; i < kIterations; ++i)
+            {
+                firebolt::rialto::VideoFrameCounters actual{};
+                const auto result = m_sut->getFrameCounters(sourceId, actual);
+                success &= result && actual.renderedFrames == expected.renderedFrames &&
+                           actual.droppedFrames == expected.droppedFrames &&
+                           actual.corruptedFrames == expected.corruptedFrames;
+            }
+            firstQuerySuccess = success;
+        });
+    std::thread secondQueryThread(
+        [&]()
+        {
+            ready.wait();
+            bool success{true};
+            for (unsigned i = 0; i < kIterations; ++i)
+            {
+                firebolt::rialto::VideoFrameCounters actual{};
+                const auto result = m_sut->getFrameCounters(sourceId, actual);
+                success &= result && actual.renderedFrames == expected.renderedFrames &&
+                           actual.droppedFrames == expected.droppedFrames &&
+                           actual.corruptedFrames == expected.corruptedFrames;
+            }
+            secondQuerySuccess = success;
+        });
+    std::thread firstPushThread([&]() { push(0u); });
+    std::thread secondPushThread([&]() { push(kIterations); });
     start.set_value();
-    EXPECT_TRUE(firstQuery.get());
-    EXPECT_TRUE(secondQuery.get());
-    firstPush.get();
-    secondPush.get();
+    firstQueryThread.join();
+    secondQueryThread.join();
+    firstPushThread.join();
+    secondPushThread.join();
+    EXPECT_TRUE(firstQuerySuccess);
+    EXPECT_TRUE(secondQuerySuccess);
 
     GstBus *bus = gst_element_get_bus(pipeline);
     std::unordered_set<guint64> receivedCounts;
@@ -2878,6 +2900,151 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSendAllSourcesAttached)
     m_sut->sendAllSourcesAttachedIfPossible();
     EXPECT_EQ(m_sut->getClientState(), ClientState::AWAITING_PAUSED);
 
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSendAllSourcesAttachedWhenSubtitleSourceIsUnavailable)
+{
+    constexpr int kAudioStreams{1}, kVideoStreams{0}, kSubtitleStreams{1};
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+
+    expectPostMessage();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kSubtitleStreams);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    expectPostMessage();
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRestoreStreamCountsOnAttachmentRetry)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 0, 1);
+
+    // Subtitle becomes unavailable while audio is still pending, then the subtitle is retried.
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
+    m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
+
+    // Audio alone must not complete attachment, because the retried subtitle is expected again.
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRestoreOnlyOneUnavailableSourcePerRetry)
+{
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, 0, 2);
+
+    RialtoMSEBaseSink *failedSubtitleSinkA = createSubtitleSink();
+    RialtoMSEBaseSink *failedSubtitleSinkB = createSubtitleSink();
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, failedSubtitleSinkA);
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, failedSubtitleSinkB);
+    m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::SUBTITLE, failedSubtitleSinkB);
+
+    // Restoring B must not restore A; audio plus B completes the one remaining expected subtitle.
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    bufferPullerWillBeCreated();
+    attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+    gst_element_set_state(GST_ELEMENT_CAST(failedSubtitleSinkB), GST_STATE_NULL);
+    gst_object_unref(failedSubtitleSinkB);
+    gst_element_set_state(GST_ELEMENT_CAST(failedSubtitleSinkA), GST_STATE_NULL);
+    gst_object_unref(failedSubtitleSinkA);
+    gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
+    gst_object_unref(audioSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldNotifyUnavailableAudioVideoAndUnknownSources)
+{
+    constexpr int kAudioStreams{1}, kVideoStreams{1}, kSubtitleStreams{0};
+    expectCallInEventLoop();
+    expectPostMessage();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kSubtitleStreams);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).WillOnce(Return(true));
+    expectPostMessage();
+    RialtoMSEBaseSink *sink = createAudioSink();
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::AUDIO, sink);
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::VIDEO, sink);
+    m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::UNKNOWN, sink);
+
+    m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::AUDIO, sink);
+    m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::VIDEO, sink);
+    m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::UNKNOWN, sink);
+    gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+    gst_object_unref(sink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSetSubtitleOffsetSynchronously)
+{
+    constexpr int64_t kOffset{4325};
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t kSourceId = attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+
+    expectCallInEventLoop();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setSubtitleOffset(kSourceId, kOffset)).WillOnce(Return(true));
+    m_sut->setSubtitleOffset(kSourceId, kOffset);
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
+}
+
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldPauseSubtitleSynchronouslyAndPlayAsynchronously)
+{
+    constexpr int kAudioStreams{1}, kVideoStreams{0}, kSubtitleStreams{1};
+    expectCallInEventLoop();
+    m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kSubtitleStreams);
+
+    RialtoMSEBaseSink *audioSink = createAudioSink();
+    bufferPullerWillBeCreated();
+    const int32_t kAudioSourceId = attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t kSubtitleSourceId = attachSource(subtitleSink, firebolt::rialto::MediaSourceType::SUBTITLE);
+
+    expectCallInEventLoop();
+    expectPostMessage();
+    EXPECT_CALL(*m_delegateMock, handleStateChanged(firebolt::rialto::PlaybackState::PAUSED)).Times(2);
+    m_sut->notifyPlaybackState(firebolt::rialto::PlaybackState::PAUSED);
+
+    EXPECT_EQ(StateChangeResult::SUCCESS_SYNC, m_sut->pause(kAudioSourceId));
+    EXPECT_EQ(StateChangeResult::SUCCESS_SYNC, m_sut->pause(kSubtitleSourceId));
+
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, play(_)).WillOnce(DoAll(SetArgReferee<0>(true), Return(true)));
+    EXPECT_CALL(*m_delegateMock, postAsyncStart()).Times(2);
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(kAudioSourceId));
+    EXPECT_EQ(StateChangeResult::SUCCESS_ASYNC, m_sut->play(kSubtitleSourceId));
+
+    gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
+    gst_object_unref(subtitleSink);
     gst_element_set_state(GST_ELEMENT_CAST(audioSink), GST_STATE_NULL);
     gst_object_unref(audioSink);
 }

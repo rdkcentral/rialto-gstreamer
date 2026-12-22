@@ -340,6 +340,7 @@ public:
     void setSourcePosition(int32_t sourceId, int64_t position, bool resetTime, double appliedRate = 1.0,
                            uint64_t stopPosition = GST_CLOCK_TIME_NONE);
     void setSubtitleOffset(int32_t sourceId, int64_t position);
+    void scheduleSubtitleOffset(int32_t sourceId, int64_t position);
     void processAudioGap(int64_t position, uint32_t duration, int64_t discontinuityGap, bool audioAac);
 
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
@@ -348,6 +349,8 @@ public:
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
     void sendAllSourcesAttachedIfPossible();
+    void notifySourceUnavailable(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
+    void restoreUnavailableSource(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
     void setStopping(bool stopping);
 
     void setVideoRectangle(const std::string &rectangleString);
@@ -365,8 +368,10 @@ public:
     bool getVolume(double &volume);
     bool getCachedVolume(double &volume);
     void setMute(bool mute, int32_t sourceId);
+    void scheduleMute(bool mute, int32_t sourceId);
     bool getMute(int sourceId);
     void setTextTrackIdentifier(const std::string &textTrackIdentifier);
+    void scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId);
     std::string getTextTrackIdentifier();
     bool setLowLatency(bool lowLatency);
     bool setSync(bool sync);
@@ -407,6 +412,9 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
+    std::unordered_set<RialtoMSEBaseSink *> m_unavailableAudioStreams;
+    std::unordered_set<RialtoMSEBaseSink *> m_unavailableVideoStreams;
+    std::unordered_set<RialtoMSEBaseSink *> m_unavailableSubtitleStreams;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

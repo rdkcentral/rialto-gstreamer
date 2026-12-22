@@ -775,6 +775,19 @@ void GStreamerMSEMediaPlayerClient::setSourcePosition(int32_t sourceId, int64_t 
         });
 }
 
+void GStreamerMSEMediaPlayerClient::scheduleSubtitleOffset(int32_t sourceId, int64_t position)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, sourceId, position]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt == m_attachedSources.end())
+                return;
+            if (!m_clientBackend->setSubtitleOffset(sourceId, position))
+                GST_ERROR("Set Subtitle Offset operation failed for source with id %d", sourceId);
+        });
+}
+
 void GStreamerMSEMediaPlayerClient::setSubtitleOffset(int32_t sourceId, int64_t position)
 {
     m_backendQueue->callInEventLoop(
@@ -852,6 +865,7 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     m_attachedSources.emplace(source->getId(),
                                               AttachedSource(rialtoSink, bufferPuller, delegate, source->getType()));
                     delegate->setSourceId(source->getId());
+                    delegate->setSourceAttached(true);
                     m_flushAndDataSynchronizer.addSource(source->getId());
                     bufferPuller->start();
                 }
@@ -866,6 +880,59 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
 void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossible()
 {
     m_backendQueue->callInEventLoop([&]() { sendAllSourcesAttachedIfPossibleInternal(); });
+}
+
+void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::MediaSourceType type,
+                                                            RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [this, type, sink]()
+        {
+            switch (type)
+            {
+            case firebolt::rialto::MediaSourceType::AUDIO:
+                if (m_audioStreams > 0 && m_unavailableAudioStreams.insert(sink).second)
+                    m_audioStreams--;
+                break;
+            case firebolt::rialto::MediaSourceType::VIDEO:
+                if (m_videoStreams > 0 && m_unavailableVideoStreams.insert(sink).second)
+                    m_videoStreams--;
+                break;
+            case firebolt::rialto::MediaSourceType::SUBTITLE:
+                if (m_subtitleStreams > 0 && m_unavailableSubtitleStreams.insert(sink).second)
+                    m_subtitleStreams--;
+                break;
+            default:
+                break;
+            }
+            sendAllSourcesAttachedIfPossibleInternal();
+        });
+}
+
+void GStreamerMSEMediaPlayerClient::restoreUnavailableSource(firebolt::rialto::MediaSourceType type,
+                                                             RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [this, type, sink]()
+        {
+            switch (type)
+            {
+            case firebolt::rialto::MediaSourceType::AUDIO:
+                if (m_unavailableAudioStreams.erase(sink) != 0)
+                    m_audioStreams++;
+                break;
+            case firebolt::rialto::MediaSourceType::VIDEO:
+                if (m_unavailableVideoStreams.erase(sink) != 0)
+                    m_videoStreams++;
+                break;
+            case firebolt::rialto::MediaSourceType::SUBTITLE:
+                if (m_unavailableSubtitleStreams.erase(sink) != 0)
+                    m_subtitleStreams++;
+                break;
+            default:
+                break;
+            }
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::setStopping(bool stopping)
@@ -1106,6 +1173,17 @@ bool GStreamerMSEMediaPlayerClient::getCachedVolume(double &volume)
     return true;
 }
 
+void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, mute, sourceId]()
+        {
+            if (m_attachedSources.find(sourceId) == m_attachedSources.end())
+                return;
+            m_clientBackend->setMute(mute, sourceId);
+        });
+}
+
 void GStreamerMSEMediaPlayerClient::setMute(bool mute, int32_t sourceId)
 {
     m_backendQueue->callInEventLoop([&]() { m_clientBackend->setMute(mute, sourceId); });
@@ -1117,6 +1195,19 @@ bool GStreamerMSEMediaPlayerClient::getMute(int sourceId)
     m_backendQueue->callInEventLoop([&]() { m_clientBackend->getMute(mute, sourceId); });
 
     return mute;
+}
+
+void GStreamerMSEMediaPlayerClient::scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, textTrackIdentifier, sourceId]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt == m_attachedSources.end() ||
+                sourceIt->second.getType() != firebolt::rialto::MediaSourceType::SUBTITLE)
+                return;
+            m_clientBackend->setTextTrackIdentifier(textTrackIdentifier);
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::setTextTrackIdentifier(const std::string &textTrackIdentifier)
