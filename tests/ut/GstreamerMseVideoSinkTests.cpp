@@ -690,6 +690,12 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldKeepPendingStateWhenVideoAttachmentIsRe
     EXPECT_TRUE(
         rialto_mse_base_sink_event(videoSink->priv->m_sinkPad, GST_OBJECT_CAST(videoSink), gst_event_new_caps(caps)));
 
+    GstState currentState{GST_STATE_NULL};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_get_state(pipeline, &currentState, &pendingState, 100 * GST_MSECOND));
+    EXPECT_EQ(GST_STATE_READY, currentState);
+    EXPECT_EQ(GST_STATE_PAUSED, pendingState);
+
     setNullState(pipeline, -1);
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
