@@ -52,7 +52,12 @@ GstStateChangeReturn PullModeVideoPlaybackDelegate::changeState(GstStateChange t
         {
             GST_DEBUG_OBJECT(m_sink, "Set queued video rectangle");
             m_rectangleSettingQueued = false;
-            client->setVideoRectangle(*std::atomic_load(&m_videoRectangle));
+            std::string videoRectangle;
+            {
+                std::lock_guard<std::mutex> rectangleLock(m_propertyMutex);
+                videoRectangle = m_videoRectangle;
+            }
+            client->setVideoRectangle(videoRectangle);
         }
         break;
     }
@@ -174,7 +179,8 @@ void PullModeVideoPlaybackDelegate::getProperty(const Property &type, GValue *va
                 GST_DEBUG_OBJECT(m_sink, "Return default rectangle setting, and queue an event to set the default upon "
                                          "client connect");
                 m_rectangleSettingQueued = true;
-                rectangleValue = *std::atomic_load(&m_videoRectangle);
+                std::lock_guard<std::mutex> rectangleLock(m_propertyMutex);
+                rectangleValue = m_videoRectangle;
             }
         } // lock released here
 
@@ -301,7 +307,10 @@ void PullModeVideoPlaybackDelegate::setProperty(const Property &type, const GVal
         bool shouldSetRectangle = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            std::atomic_store(&m_videoRectangle, std::make_shared<const std::string>(videoRectangle));
+            {
+                std::lock_guard<std::mutex> rectangleLock(m_propertyMutex);
+                m_videoRectangle = videoRectangle;
+            }
             if (!client)
             {
                 GST_DEBUG_OBJECT(m_sink, "Rectangle setting enqueued");

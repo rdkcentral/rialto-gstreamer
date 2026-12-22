@@ -20,7 +20,6 @@
 
 #include "PullModePlaybackDelegate.h"
 #include <atomic>
-#include <memory>
 #include <mutex>
 
 class PullModeVideoPlaybackDelegate : public PullModePlaybackDelegate
@@ -44,7 +43,7 @@ private:
     bool m_stepOnPrerollEnabled{false};
 
     mutable std::mutex m_mutex{};
-    std::shared_ptr<const std::string> m_videoRectangle{std::make_shared<const std::string>("0,0,1920,1080")};
+    std::string m_videoRectangle{"0,0,1920,1080"};
     std::atomic_bool m_rectangleSettingQueued{false};
     std::atomic_bool m_immediateOutput{false};
     std::atomic_bool m_immediateOutputQueued{false};
