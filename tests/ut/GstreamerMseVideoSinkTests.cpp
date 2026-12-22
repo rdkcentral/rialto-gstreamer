@@ -663,6 +663,33 @@ TEST_F(GstreamerMseVideoSinkTests, ShouldSetCachedShowVideoWindow)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseVideoSinkTests, ShouldApplyLatestShowVideoWindowWhenUpdatedDuringReplay)
+{
+    RialtoMSEBaseSink *videoSink = createVideoSink();
+    GstElement *pipeline = createPipelineWithSink(videoSink);
+
+    g_object_set(videoSink, "show-video-window", TRUE, nullptr);
+    setPausedState(pipeline, videoSink);
+    const int32_t kSourceId{videoSourceWillBeAttached(createVideoMediaSource())};
+    allSourcesWillBeAttached();
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, false))
+        .WillOnce(testing::Invoke(
+            [&]()
+            {
+                g_object_set(videoSink, "show-video-window", FALSE, nullptr);
+                return true;
+            }));
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, true)).Times(2).WillRepeatedly(Return(true));
+
+    GstCaps *caps{createVideoCaps()};
+    setCaps(videoSink, caps);
+
+    setNullState(pipeline, kSourceId);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseVideoSinkTests, ShouldIgnoreCapsWhenMediaClientIsUnavailable)
 {
     RialtoMSEBaseSink *videoSink = createVideoSink();
