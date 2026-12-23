@@ -116,6 +116,11 @@ void PullModePlaybackDelegate::setSourceId(int32_t sourceId)
     m_sourceId = sourceId;
 }
 
+void PullModePlaybackDelegate::setSourceAttached(bool attached)
+{
+    m_sourceAttached = attached;
+}
+
 void PullModePlaybackDelegate::handleEos()
 {
     GstState currentState = GST_STATE(m_sink);
@@ -345,6 +350,55 @@ void PullModePlaybackDelegate::postAsyncDone()
 {
     m_isStateCommitNeeded = false;
     gst_element_post_message(m_sink, gst_message_new_async_done(GST_OBJECT_CAST(m_sink), GST_CLOCK_TIME_NONE));
+}
+
+void PullModePlaybackDelegate::clearBuffers()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    clearBuffersUnlocked();
+}
+
+void PullModePlaybackDelegate::invalidatePausedTransition()
+{
+    m_pausedTransitionGeneration++;
+}
+
+bool PullModePlaybackDelegate::completePausedTransition()
+{
+    if (!m_isStateCommitNeeded.load())
+    {
+        return false;
+    }
+
+    const uint64_t generation = m_pausedTransitionGeneration.load();
+
+    struct CallbackData
+    {
+        std::shared_ptr<PullModePlaybackDelegate> delegate;
+        uint64_t generation;
+    };
+    auto *callbackData = new CallbackData{shared_from_this(), generation};
+    gst_element_call_async(
+        m_sink,
+        [](GstElement *element, gpointer userData)
+        {
+            auto *data = static_cast<CallbackData *>(userData);
+            GST_STATE_LOCK(element);
+            const bool shouldContinue = data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
+                                        data->delegate->m_isStateCommitNeeded.load() &&
+                                        GST_STATE(element) == GST_STATE_READY &&
+                                        GST_STATE_NEXT(element) == GST_STATE_PAUSED;
+            if (shouldContinue)
+            {
+                data->delegate->m_isStateCommitNeeded = false;
+                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                gst_element_post_message(element,
+                                         gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
+            }
+            GST_STATE_UNLOCK(element);
+        },
+        callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
+    return true;
 }
 
 void PullModePlaybackDelegate::setProperty(const Property &type, const GValue *value)

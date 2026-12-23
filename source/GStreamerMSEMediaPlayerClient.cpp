@@ -852,6 +852,7 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     m_attachedSources.emplace(source->getId(),
                                               AttachedSource(rialtoSink, bufferPuller, delegate, source->getType()));
                     delegate->setSourceId(source->getId());
+                    delegate->setSourceAttached(true);
                     m_flushAndDataSynchronizer.addSource(source->getId());
                     bufferPuller->start();
                 }
@@ -866,6 +867,59 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
 void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossible()
 {
     m_backendQueue->callInEventLoop([&]() { sendAllSourcesAttachedIfPossibleInternal(); });
+}
+
+void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::MediaSourceType type,
+                                                            RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [this, type, sink]()
+        {
+            switch (type)
+            {
+            case firebolt::rialto::MediaSourceType::AUDIO:
+                if (m_unavailableAudioStreams.insert(sink).second && m_audioStreams > 0)
+                    m_audioStreams--;
+                break;
+            case firebolt::rialto::MediaSourceType::VIDEO:
+                if (m_unavailableVideoStreams.insert(sink).second && m_videoStreams > 0)
+                    m_videoStreams--;
+                break;
+            case firebolt::rialto::MediaSourceType::SUBTITLE:
+                if (m_unavailableSubtitleStreams.insert(sink).second && m_subtitleStreams > 0)
+                    m_subtitleStreams--;
+                break;
+            default:
+                break;
+            }
+            sendAllSourcesAttachedIfPossibleInternal();
+        });
+}
+
+void GStreamerMSEMediaPlayerClient::restoreUnavailableSource(firebolt::rialto::MediaSourceType type,
+                                                             RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [this, type, sink]()
+        {
+            switch (type)
+            {
+            case firebolt::rialto::MediaSourceType::AUDIO:
+                if (m_unavailableAudioStreams.erase(sink) != 0 && m_audioStreams != UNKNOWN_STREAMS_NUMBER)
+                    m_audioStreams++;
+                break;
+            case firebolt::rialto::MediaSourceType::VIDEO:
+                if (m_unavailableVideoStreams.erase(sink) != 0 && m_videoStreams != UNKNOWN_STREAMS_NUMBER)
+                    m_videoStreams++;
+                break;
+            case firebolt::rialto::MediaSourceType::SUBTITLE:
+                if (m_unavailableSubtitleStreams.erase(sink) != 0 && m_subtitleStreams != UNKNOWN_STREAMS_NUMBER)
+                    m_subtitleStreams++;
+                break;
+            default:
+                break;
+            }
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::setStopping(bool stopping)
@@ -1216,12 +1270,15 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
     m_backendQueue->callInEventLoop(
         [&]()
         {
-            if (m_audioStreams == UNKNOWN_STREAMS_NUMBER)
-                m_audioStreams = audioStreams;
-            if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
-                m_videoStreams = videoStreams;
-            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
-                m_subtitleStreams = subtitleStreams;
+            if (m_audioStreams == UNKNOWN_STREAMS_NUMBER && audioStreams != UNKNOWN_STREAMS_NUMBER)
+                m_audioStreams = std::max(0, audioStreams - static_cast<int32_t>(m_unavailableAudioStreams.size()));
+            if (m_videoStreams == UNKNOWN_STREAMS_NUMBER && videoStreams != UNKNOWN_STREAMS_NUMBER)
+                m_videoStreams = std::max(0, videoStreams - static_cast<int32_t>(m_unavailableVideoStreams.size()));
+            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER && subtitleStreams != UNKNOWN_STREAMS_NUMBER)
+                m_subtitleStreams =
+                    std::max(0, subtitleStreams - static_cast<int32_t>(m_unavailableSubtitleStreams.size()));
+
+            sendAllSourcesAttachedIfPossibleInternal();
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);
