@@ -2911,10 +2911,10 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSendAllSourcesAttachedWhenSubti
     bufferPullerWillBeCreated();
     attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
 
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     expectPostMessage();
     m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kSubtitleStreams);
 
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     expectPostMessage();
     RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
     m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
@@ -2937,7 +2937,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAccountForUnavailableSubtitleBe
     expectCallInEventLoop();
     m_sut->handleStreamCollection(1, 0, 1);
 
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(false));
     RialtoMSEBaseSink *audioSink = createAudioSink();
     bufferPullerWillBeCreated();
     attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
