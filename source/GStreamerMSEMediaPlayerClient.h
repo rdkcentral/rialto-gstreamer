@@ -346,7 +346,9 @@ public:
 
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+    void markSubtitleUnavailable(const RialtoMSEBaseSink *sink);
     void removeSource(int32_t sourceId);
+    void removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
     void sendAllSourcesAttachedIfPossible();
@@ -405,6 +407,7 @@ private:
     std::mutex m_metricSubscriptionSetMutex;
     guint m_metricSubscriptionFlags{0};
     bool m_wasAllSourcesAttachedSent = false;
+    std::unordered_set<const RialtoMSEBaseSink *> m_failedSubtitleSinks;
     bool m_isStopping = false;
     int32_t m_audioStreams;
     int32_t m_videoStreams;
