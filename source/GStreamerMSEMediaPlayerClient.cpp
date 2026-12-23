@@ -1175,13 +1175,26 @@ bool GStreamerMSEMediaPlayerClient::getCachedVolume(double &volume)
 
 void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId)
 {
-    m_backendQueue->scheduleInEventLoop(
-        [this, mute, sourceId]()
-        {
-            if (m_attachedSources.find(sourceId) == m_attachedSources.end())
-                return;
-            m_clientBackend->setMute(mute, sourceId);
-        });
+    const auto pending = std::make_shared<const bool>(mute);
+    {
+        std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        m_pendingSubtitleMute[sourceId] = pending;
+    }
+    const auto clearPending = [this, sourceId, pending]()
+    {
+        std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        auto current = m_pendingSubtitleMute.find(sourceId);
+        if (current != m_pendingSubtitleMute.end() && current->second == pending)
+            m_pendingSubtitleMute.erase(current);
+    };
+    if (!m_backendQueue->scheduleInEventLoop(
+            [this, pending, sourceId, clearPending]()
+            {
+                if (m_attachedSources.find(sourceId) != m_attachedSources.end())
+                    m_clientBackend->setMute(*pending, sourceId);
+                clearPending();
+            }))
+        clearPending();
 }
 
 void GStreamerMSEMediaPlayerClient::setMute(bool mute, int32_t sourceId)
@@ -1191,6 +1204,12 @@ void GStreamerMSEMediaPlayerClient::setMute(bool mute, int32_t sourceId)
 
 bool GStreamerMSEMediaPlayerClient::getMute(int sourceId)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        auto pending = m_pendingSubtitleMute.find(sourceId);
+        if (pending != m_pendingSubtitleMute.end())
+            return *pending->second;
+    }
     bool mute{false};
     m_backendQueue->callInEventLoop([&]() { m_clientBackend->getMute(mute, sourceId); });
 
@@ -1199,15 +1218,27 @@ bool GStreamerMSEMediaPlayerClient::getMute(int sourceId)
 
 void GStreamerMSEMediaPlayerClient::scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId)
 {
-    m_backendQueue->scheduleInEventLoop(
-        [this, textTrackIdentifier, sourceId]()
-        {
-            auto sourceIt = m_attachedSources.find(sourceId);
-            if (sourceIt == m_attachedSources.end() ||
-                sourceIt->second.getType() != firebolt::rialto::MediaSourceType::SUBTITLE)
-                return;
-            m_clientBackend->setTextTrackIdentifier(textTrackIdentifier);
-        });
+    const auto pending = std::make_shared<const std::string>(textTrackIdentifier);
+    {
+        std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        m_pendingTextTrackIdentifier = pending;
+    }
+    const auto clearPending = [this, pending]()
+    {
+        std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        if (m_pendingTextTrackIdentifier == pending)
+            m_pendingTextTrackIdentifier.reset();
+    };
+    if (!m_backendQueue->scheduleInEventLoop(
+            [this, pending, sourceId, clearPending]()
+            {
+                auto sourceIt = m_attachedSources.find(sourceId);
+                if (sourceIt != m_attachedSources.end() &&
+                    sourceIt->second.getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+                    m_clientBackend->setTextTrackIdentifier(*pending);
+                clearPending();
+            }))
+        clearPending();
 }
 
 void GStreamerMSEMediaPlayerClient::setTextTrackIdentifier(const std::string &textTrackIdentifier)
@@ -1217,6 +1248,11 @@ void GStreamerMSEMediaPlayerClient::setTextTrackIdentifier(const std::string &te
 
 std::string GStreamerMSEMediaPlayerClient::getTextTrackIdentifier()
 {
+    {
+        std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        if (m_pendingTextTrackIdentifier)
+            return *m_pendingTextTrackIdentifier;
+    }
     std::string getTextTrackIdentifier;
     m_backendQueue->callInEventLoop([&]() { m_clientBackend->getTextTrackIdentifier(getTextTrackIdentifier); });
     return getTextTrackIdentifier;

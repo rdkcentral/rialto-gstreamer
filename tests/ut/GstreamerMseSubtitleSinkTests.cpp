@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include "GStreamerMSEMediaPlayerClient.h"
 #include "IPullModePlaybackDelegate.h"
 #include "Matchers.h"
 #include "PullModeSubtitlePlaybackDelegate.h"
@@ -477,7 +478,9 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMuteProperty)
     EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, kMute)).WillOnce(Return(true));
     g_object_set(sink, "mute", kMute, nullptr);
 
-    EXPECT_CALL(m_mediaPipelineMock, getMute(kSourceId, _)).WillOnce(DoAll(SetArgReferee<1>(kMute), Return(true)));
+    EXPECT_CALL(m_mediaPipelineMock, getMute(kSourceId, _))
+        .Times(testing::AtMost(1))
+        .WillOnce(DoAll(SetArgReferee<1>(kMute), Return(true)));
     gboolean mute{FALSE};
     g_object_get(sink, "mute", &mute, nullptr);
     EXPECT_EQ(kMute, mute);
@@ -517,6 +520,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
     g_object_set(sink, "text-track-identifier", kTextTrackIdentifier.c_str(), nullptr);
 
     EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
+        .Times(testing::AtMost(1))
         .WillOnce(DoAll(SetArgReferee<0>(kTextTrackIdentifier), Return(true)));
     gchar *textTrackId{nullptr};
     g_object_get(sink, "text-track-identifier", &textTrackId, nullptr);
@@ -525,6 +529,64 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetTextTrackIdProperty)
 
     setNullState(pipeline, kSourceId);
 
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldReadPendingControlsInsideBackendCallback)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    setPausedState(pipeline, sink);
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, true)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier(kTextTrackIdentifier)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, getMute(sourceId, _)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_)).Times(0);
+
+    std::promise<void> callbackDone;
+    auto callbackResult = callbackDone.get_future();
+    const gulong handler =
+        g_signal_connect(sink, "buffer-underflow-callback",
+                         G_CALLBACK(+[](RialtoMSEBaseSink *callbackSink, guint, gpointer, gpointer userData)
+                                    {
+                                        g_object_set(callbackSink, "mute", TRUE, "text-track-identifier",
+                                                     kTextTrackIdentifier.c_str(), nullptr);
+                                        gboolean mute{FALSE};
+                                        gchar *trackIdentifier{nullptr};
+                                        g_object_get(callbackSink, "mute", &mute, "text-track-identifier",
+                                                     &trackIdentifier, nullptr);
+                                        EXPECT_TRUE(mute);
+                                        EXPECT_STREQ(kTextTrackIdentifier.c_str(), trackIdentifier);
+                                        g_free(trackIdentifier);
+                                        static_cast<std::promise<void> *>(userData)->set_value();
+                                    }),
+                         &callbackDone);
+
+    auto mediaClient = std::dynamic_pointer_cast<GStreamerMSEMediaPlayerClient>(m_mediaPipelineClient.lock());
+    ASSERT_TRUE(mediaClient);
+    mediaClient->notifyBufferUnderflow(sourceId);
+    EXPECT_EQ(std::future_status::ready, callbackResult.wait_for(std::chrono::seconds(1)));
+    mediaClient->getClientState();
+    g_signal_handler_disconnect(sink, handler);
+
+    EXPECT_CALL(m_mediaPipelineMock, getMute(sourceId, _)).WillOnce(DoAll(SetArgReferee<1>(false), Return(true)));
+    const std::string backendTrack{"BACKEND_TRACK"};
+    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
+        .WillOnce(DoAll(SetArgReferee<0>(backendTrack), Return(true)));
+    gboolean mute{TRUE};
+    gchar *trackIdentifier{nullptr};
+    g_object_get(sink, "mute", &mute, "text-track-identifier", &trackIdentifier, nullptr);
+    EXPECT_FALSE(mute);
+    EXPECT_STREQ(backendTrack.c_str(), trackIdentifier);
+    g_free(trackIdentifier);
+
+    setNullState(pipeline, sourceId);
+    mediaClient.reset();
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }

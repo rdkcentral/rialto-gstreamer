@@ -2949,6 +2949,51 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAccountForUnavailableSubtitleBe
     gst_object_unref(audioSink);
 }
 
+TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepLatestPendingSubtitleControlsUntilApplied)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    bufferPullerWillBeCreated();
+    const int32_t sourceId = attachSource(sink, firebolt::rialto::MediaSourceType::SUBTITLE);
+    std::vector<std::function<void()>> pendingCalls;
+    EXPECT_CALL(m_messageQueueMock, scheduleInEventLoop(_))
+        .Times(4)
+        .WillRepeatedly(Invoke(
+            [&pendingCalls](const auto &call)
+            {
+                pendingCalls.push_back(call);
+                return true;
+            }));
+    const std::string firstTrack{"FIRST"}, latestTrack{"LATEST"};
+    m_sut->scheduleMute(true, sourceId);
+    m_sut->scheduleMute(false, sourceId);
+    m_sut->scheduleTextTrackIdentifier(firstTrack, sourceId);
+    m_sut->scheduleTextTrackIdentifier(latestTrack, sourceId);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMute(true, sourceId)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMute(false, sourceId)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setTextTrackIdentifier(firstTrack)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, setTextTrackIdentifier(latestTrack)).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getMute(_, sourceId)).Times(0);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getTextTrackIdentifier(_)).Times(0);
+
+    ASSERT_EQ(4u, pendingCalls.size());
+    pendingCalls[0]();
+    pendingCalls[2]();
+    EXPECT_FALSE(m_sut->getMute(sourceId));
+    EXPECT_EQ(latestTrack, m_sut->getTextTrackIdentifier());
+
+    pendingCalls[1]();
+    pendingCalls[3]();
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getMute(_, sourceId)).WillOnce(DoAll(SetArgReferee<0>(true), Return(true)));
+    const std::string backendTrack{"BACKEND"};
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, getTextTrackIdentifier(_))
+        .WillOnce(DoAll(SetArgReferee<0>(backendTrack), Return(true)));
+    EXPECT_TRUE(m_sut->getMute(sourceId));
+    EXPECT_EQ(backendTrack, m_sut->getTextTrackIdentifier());
+
+    gst_element_set_state(GST_ELEMENT_CAST(sink), GST_STATE_NULL);
+    gst_object_unref(sink);
+}
+
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRestoreStreamCountsOnAttachmentRetry)
 {
     // Subtitle becomes unavailable and is retried before stream counts are discovered.

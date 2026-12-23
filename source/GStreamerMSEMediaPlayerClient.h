@@ -400,6 +400,9 @@ private:
     int64_t m_position;
     int64_t m_duration;
     std::mutex m_playbackInfoMutex;
+    std::mutex m_pendingSubtitleControlsMutex;
+    std::unordered_map<int32_t, std::shared_ptr<const bool>> m_pendingSubtitleMute;
+    std::shared_ptr<const std::string> m_pendingTextTrackIdentifier;
     mutable std::mutex m_frameCountersMutex;
     std::unordered_map<int32_t, AttachedSource> m_attachedSources;
     mutable std::map<int32_t, firebolt::rialto::VideoFrameCounters> m_lastCounters;
