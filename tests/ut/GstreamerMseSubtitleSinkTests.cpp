@@ -234,7 +234,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionOnlyO
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachAfterReadyToPausedTransition)
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldKeepFinalizedSubtitleUnavailableAfterReadyToPausedTransition)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
     GstElement *pipeline = createPipelineWithSink(sink);
@@ -242,20 +242,25 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachAfterReadyToPausedTransit
     setPausedState(pipeline, sink);
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
-    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(2).WillRepeatedly(Return(true));
 
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
 
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
 
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).Times(0);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    GstState currentState{GST_STATE_NULL};
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
 
-    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
-    allSourcesWillBeAttached();
     setCaps(sink, caps);
 
-    setNullState(pipeline, kSourceId);
+    EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
 
     gst_caps_unref(caps);
     gst_object_unref(pipeline);

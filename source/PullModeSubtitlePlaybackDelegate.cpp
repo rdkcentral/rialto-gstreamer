@@ -43,6 +43,7 @@ void PullModeSubtitlePlaybackDelegate::notifyAttachmentUnavailable()
     {
         client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink));
     }
+    completePausedTransition();
 }
 
 GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChange transition)
@@ -52,21 +53,21 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
         invalidatePausedTransition();
-        m_attachmentFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
         }
-        if (auto retryClient = m_mediaPlayerManager.getMediaPlayerClient())
-        {
-            retryClient->restoreUnavailableSource(firebolt::rialto::MediaSourceType::SUBTITLE,
-                                                  RIALTO_MSE_BASE_SINK(m_sink));
-        }
+        break;
     }
     default:
         break;
     }
-    return PullModePlaybackDelegate::changeState(transition);
+    const GstStateChangeReturn result = PullModePlaybackDelegate::changeState(transition);
+    if (transition == GST_STATE_CHANGE_READY_TO_PAUSED && isAttachmentFailed() && result == GST_STATE_CHANGE_ASYNC)
+    {
+        completePausedTransition();
+    }
+    return result;
 }
 
 gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, GstEvent *event)
