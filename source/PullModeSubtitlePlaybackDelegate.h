@@ -47,6 +47,7 @@ private:
     mutable std::mutex m_mutex;
     std::weak_ptr<GStreamerMSEMediaPlayerClient> m_unavailableClient;
     std::atomic<bool> m_attachmentFailed{false};
+    bool m_isLocalEos{false};
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
     std::atomic<bool> m_isMuted{false};

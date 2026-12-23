@@ -59,6 +59,10 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
         invalidatePausedTransition();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_isLocalEos = false;
+        }
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
@@ -75,6 +79,20 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+        if (isAttachmentFailed())
+        {
+            bool repostLocalEos{false};
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                repostLocalEos = m_isLocalEos;
+            }
+            if (repostLocalEos)
+            {
+                gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+            }
+            return GST_STATE_CHANGE_SUCCESS;
+        }
+        break;
     case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
         if (isAttachmentFailed())
         {
@@ -106,6 +124,26 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 {
     switch (GST_EVENT_TYPE(event))
     {
+    case GST_EVENT_FLUSH_STOP:
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_isLocalEos = false;
+        break;
+    }
+    case GST_EVENT_EOS:
+        if (isAttachmentFailed() || (!m_sourceAttached && m_mediaPlayerManager.getMediaPlayerClient()))
+        {
+            notifyAttachmentUnavailable();
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_isLocalEos = true;
+            }
+            completePausedTransition();
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
