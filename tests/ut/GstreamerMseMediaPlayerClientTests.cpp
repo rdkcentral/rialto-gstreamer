@@ -35,6 +35,7 @@
 #include <array>
 #include <chrono>
 #include <future>
+#include <thread>
 
 using firebolt::rialto::MediaSourceMock;
 using firebolt::rialto::client::MediaPlayerClientBackendMock;
@@ -699,20 +700,6 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
 
     std::promise<void> start;
     const auto ready = start.get_future().share();
-    const auto query = [&]()
-    {
-        ready.wait();
-        bool success{true};
-        for (unsigned i = 0; i < kIterations; ++i)
-        {
-            firebolt::rialto::VideoFrameCounters actual{};
-            const auto result = m_sut->getFrameCounters(sourceId, actual);
-            success &= result && actual.renderedFrames == expected.renderedFrames &&
-                       actual.droppedFrames == expected.droppedFrames &&
-                       actual.corruptedFrames == expected.corruptedFrames;
-        }
-        return success;
-    };
     const auto push = [&](unsigned offset)
     {
         ready.wait();
@@ -729,15 +716,47 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldQueryFrameCountersWhileReceivin
             m_sut->notifyMetric(event);
         }
     };
-    auto firstQuery = std::async(std::launch::async, query);
-    auto secondQuery = std::async(std::launch::async, query);
-    auto firstPush = std::async(std::launch::async, push, 0u);
-    auto secondPush = std::async(std::launch::async, push, kIterations);
+    bool firstQuerySuccess{false};
+    bool secondQuerySuccess{false};
+    std::thread firstQueryThread(
+        [&]()
+        {
+            ready.wait();
+            bool success{true};
+            for (unsigned i = 0; i < kIterations; ++i)
+            {
+                firebolt::rialto::VideoFrameCounters actual{};
+                const auto result = m_sut->getFrameCounters(sourceId, actual);
+                success &= result && actual.renderedFrames == expected.renderedFrames &&
+                           actual.droppedFrames == expected.droppedFrames &&
+                           actual.corruptedFrames == expected.corruptedFrames;
+            }
+            firstQuerySuccess = success;
+        });
+    std::thread secondQueryThread(
+        [&]()
+        {
+            ready.wait();
+            bool success{true};
+            for (unsigned i = 0; i < kIterations; ++i)
+            {
+                firebolt::rialto::VideoFrameCounters actual{};
+                const auto result = m_sut->getFrameCounters(sourceId, actual);
+                success &= result && actual.renderedFrames == expected.renderedFrames &&
+                           actual.droppedFrames == expected.droppedFrames &&
+                           actual.corruptedFrames == expected.corruptedFrames;
+            }
+            secondQuerySuccess = success;
+        });
+    std::thread firstPushThread([&]() { push(0u); });
+    std::thread secondPushThread([&]() { push(kIterations); });
     start.set_value();
-    EXPECT_TRUE(firstQuery.get());
-    EXPECT_TRUE(secondQuery.get());
-    firstPush.get();
-    secondPush.get();
+    firstQueryThread.join();
+    secondQueryThread.join();
+    firstPushThread.join();
+    secondPushThread.join();
+    EXPECT_TRUE(firstQuerySuccess);
+    EXPECT_TRUE(secondQuerySuccess);
 
     GstBus *bus = gst_element_get_bus(pipeline);
     std::unordered_set<guint64> receivedCounts;

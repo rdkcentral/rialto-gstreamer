@@ -775,6 +775,19 @@ void GStreamerMSEMediaPlayerClient::setSourcePosition(int32_t sourceId, int64_t 
         });
 }
 
+void GStreamerMSEMediaPlayerClient::scheduleSubtitleOffset(int32_t sourceId, int64_t position)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, sourceId, position]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt == m_attachedSources.end())
+                return;
+            if (!m_clientBackend->setSubtitleOffset(sourceId, position))
+                GST_ERROR("Set Subtitle Offset operation failed for source with id %d", sourceId);
+        });
+}
+
 void GStreamerMSEMediaPlayerClient::setSubtitleOffset(int32_t sourceId, int64_t position)
 {
     m_backendQueue->callInEventLoop(
@@ -1160,6 +1173,17 @@ bool GStreamerMSEMediaPlayerClient::getCachedVolume(double &volume)
     return true;
 }
 
+void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, mute, sourceId]()
+        {
+            if (m_attachedSources.find(sourceId) == m_attachedSources.end())
+                return;
+            m_clientBackend->setMute(mute, sourceId);
+        });
+}
+
 void GStreamerMSEMediaPlayerClient::setMute(bool mute, int32_t sourceId)
 {
     m_backendQueue->callInEventLoop([&]() { m_clientBackend->setMute(mute, sourceId); });
@@ -1171,6 +1195,19 @@ bool GStreamerMSEMediaPlayerClient::getMute(int sourceId)
     m_backendQueue->callInEventLoop([&]() { m_clientBackend->getMute(mute, sourceId); });
 
     return mute;
+}
+
+void GStreamerMSEMediaPlayerClient::scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId)
+{
+    m_backendQueue->scheduleInEventLoop(
+        [this, textTrackIdentifier, sourceId]()
+        {
+            auto sourceIt = m_attachedSources.find(sourceId);
+            if (sourceIt == m_attachedSources.end() ||
+                sourceIt->second.getType() != firebolt::rialto::MediaSourceType::SUBTITLE)
+                return;
+            m_clientBackend->setTextTrackIdentifier(textTrackIdentifier);
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::setTextTrackIdentifier(const std::string &textTrackIdentifier)

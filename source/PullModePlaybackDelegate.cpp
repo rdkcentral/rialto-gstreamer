@@ -97,6 +97,12 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
     clearBuffersUnlocked();
 }
 
+void PullModePlaybackDelegate::clearBuffers()
+{
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    clearBuffersUnlocked();
+}
+
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
     m_isSinkFlushOngoing = true;
@@ -296,6 +302,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
 
         client->setStopping(true);
+        invalidatePausedTransition();
 
         if (m_isStateCommitNeeded)
         {
@@ -303,7 +310,10 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId);
+        if (m_sourceAttached)
+        {
+            client->removeSource(m_sourceId);
+        }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             clearBuffersUnlocked();
@@ -352,12 +362,6 @@ void PullModePlaybackDelegate::postAsyncDone()
     gst_element_post_message(m_sink, gst_message_new_async_done(GST_OBJECT_CAST(m_sink), GST_CLOCK_TIME_NONE));
 }
 
-void PullModePlaybackDelegate::clearBuffers()
-{
-    std::lock_guard<std::mutex> lock(m_sinkMutex);
-    clearBuffersUnlocked();
-}
-
 void PullModePlaybackDelegate::invalidatePausedTransition()
 {
     m_pausedTransitionGeneration++;
@@ -384,12 +388,14 @@ bool PullModePlaybackDelegate::completePausedTransition()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            const bool shouldContinue = data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
-                                        data->delegate->m_isStateCommitNeeded.load() &&
-                                        GST_STATE(element) == GST_STATE_READY &&
-                                        GST_STATE_NEXT(element) == GST_STATE_PAUSED;
+            const bool shouldContinue{data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
+                                      data->delegate->m_isStateCommitNeeded.load() &&
+                                      GST_STATE(element) == GST_STATE_READY &&
+                                      GST_STATE_NEXT(element) == GST_STATE_PAUSED};
             if (shouldContinue)
             {
+                // Clear the flag before continuing, because continuing may chain a new async transition
+                // (e.g. PAUSED->PLAYING) that sets it again and must not be cleared afterwards.
                 data->delegate->m_isStateCommitNeeded = false;
                 gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 gst_element_post_message(element,

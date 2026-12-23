@@ -17,6 +17,20 @@
 # Suppression logic for valgrind
 
 {
+   ignore_concurrent_metric_test_thread_tls
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:calloc
+   fun:calloc
+   fun:allocate_dtv
+   fun:_dl_allocate_tls
+   fun:allocate_stack
+   fun:pthread_create@@GLIBC_2.34
+   fun:*_M_start_thread*
+   ...
+   fun:*ShouldQueryFrameCountersWhileReceivingConcurrentMetricEvents*
+}
+{
    ignore_libgobject-2.0_register_fundamental
    Memcheck:Leak
    ...

@@ -342,6 +342,7 @@ public:
     void notifySourceUnavailable(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
     void restoreUnavailableSource(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
     void setSubtitleOffset(int32_t sourceId, int64_t position);
+    void scheduleSubtitleOffset(int32_t sourceId, int64_t position);
     void processAudioGap(int64_t position, uint32_t duration, int64_t discontinuityGap, bool audioAac);
 
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
@@ -367,8 +368,10 @@ public:
     bool getVolume(double &volume);
     bool getCachedVolume(double &volume);
     void setMute(bool mute, int32_t sourceId);
+    void scheduleMute(bool mute, int32_t sourceId);
     bool getMute(int sourceId);
     void setTextTrackIdentifier(const std::string &textTrackIdentifier);
+    void scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId);
     std::string getTextTrackIdentifier();
     bool setLowLatency(bool lowLatency);
     bool setSync(bool sync);

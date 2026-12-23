@@ -37,15 +37,17 @@ public:
     void handleQos(uint64_t processed, uint64_t dropped) const override;
 
 private:
-    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
-
-private:
     bool isAttachmentFailed() const;
     void notifyAttachmentUnavailable();
+    std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> createMediaSource(GstCaps *caps) const;
 
 private:
     mutable std::mutex m_mutex;
     std::weak_ptr<GStreamerMSEMediaPlayerClient> m_unavailableClient;
+    mutable std::mutex m_controlDispatchMutex;
+    std::atomic<uint64_t> m_muteControlSequence{0};
+    std::atomic<uint64_t> m_textTrackControlSequence{0};
+    std::atomic<uint64_t> m_offsetControlSequence{0};
     std::atomic<bool> m_attachmentFailed{false};
     bool m_isLocalEos{false};
     std::string m_textTrackIdentifier{};
