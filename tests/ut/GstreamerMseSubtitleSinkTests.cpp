@@ -545,8 +545,9 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldReadPendingControlsInsideBackendCall
 
     EXPECT_CALL(m_mediaPipelineMock, setMute(sourceId, true)).WillOnce(Return(true));
     EXPECT_CALL(m_mediaPipelineMock, setTextTrackIdentifier(kTextTrackIdentifier)).WillOnce(Return(true));
-    EXPECT_CALL(m_mediaPipelineMock, getMute(sourceId, _)).Times(0);
-    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, getMute(sourceId, _)).WillOnce(DoAll(SetArgReferee<1>(true), Return(true)));
+    EXPECT_CALL(m_mediaPipelineMock, getTextTrackIdentifier(_))
+        .WillOnce(DoAll(SetArgReferee<0>(kTextTrackIdentifier), Return(true)));
 
     std::promise<void> callbackDone;
     auto callbackResult = callbackDone.get_future();

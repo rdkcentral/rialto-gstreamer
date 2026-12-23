@@ -775,11 +775,14 @@ void GStreamerMSEMediaPlayerClient::setSourcePosition(int32_t sourceId, int64_t 
         });
 }
 
-void GStreamerMSEMediaPlayerClient::scheduleSubtitleOffset(int32_t sourceId, int64_t position)
+void GStreamerMSEMediaPlayerClient::scheduleSubtitleOffset(int32_t sourceId, int64_t position, uint64_t sequence)
 {
-    m_backendQueue->scheduleInEventLoop(
-        [this, sourceId, position]()
+    m_backendQueue->callInEventLoop(
+        [this, sourceId, position, sequence]()
         {
+            if (m_latestSubtitleOffsetSequence[sourceId] > sequence)
+                return;
+            m_latestSubtitleOffsetSequence[sourceId] = sequence;
             auto sourceIt = m_attachedSources.find(sourceId);
             if (sourceIt == m_attachedSources.end())
                 return;
@@ -982,6 +985,18 @@ void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
             }
 
             m_attachedSources.erase(sourceId);
+            {
+                std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+                m_pendingSubtitleMute.erase(sourceId);
+                m_latestSubtitleMuteSequence.erase(sourceId);
+                m_latestTextTrackSequence.erase(sourceId);
+                m_latestSubtitleOffsetSequence.erase(sourceId);
+                if (m_pendingTextTrackSourceId == sourceId)
+                {
+                    m_pendingTextTrackIdentifier.reset();
+                    m_pendingTextTrackSourceId = -1;
+                }
+            }
             m_flushAndDataSynchronizer.removeSource(sourceId);
         });
 }
@@ -1173,11 +1188,14 @@ bool GStreamerMSEMediaPlayerClient::getCachedVolume(double &volume)
     return true;
 }
 
-void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId)
+void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId, uint64_t sequence)
 {
     const auto pending = std::make_shared<const bool>(mute);
     {
         std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        if (m_latestSubtitleMuteSequence[sourceId] > sequence)
+            return;
+        m_latestSubtitleMuteSequence[sourceId] = sequence;
         m_pendingSubtitleMute[sourceId] = pending;
     }
     const auto clearPending = [this, sourceId, pending]()
@@ -1187,9 +1205,19 @@ void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId)
         if (current != m_pendingSubtitleMute.end() && current->second == pending)
             m_pendingSubtitleMute.erase(current);
     };
-    if (!m_backendQueue->scheduleInEventLoop(
-            [this, pending, sourceId, clearPending]()
+    if (!m_backendQueue->callInEventLoop(
+            [this, pending, sourceId, sequence, clearPending]()
             {
+                bool isLatest{false};
+                {
+                    std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+                    isLatest = m_latestSubtitleMuteSequence[sourceId] == sequence;
+                }
+                if (!isLatest)
+                {
+                    clearPending();
+                    return;
+                }
                 if (m_attachedSources.find(sourceId) != m_attachedSources.end())
                     m_clientBackend->setMute(*pending, sourceId);
                 clearPending();
@@ -1216,22 +1244,40 @@ bool GStreamerMSEMediaPlayerClient::getMute(int sourceId)
     return mute;
 }
 
-void GStreamerMSEMediaPlayerClient::scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId)
+void GStreamerMSEMediaPlayerClient::scheduleTextTrackIdentifier(const std::string &textTrackIdentifier,
+                                                                int32_t sourceId, uint64_t sequence)
 {
     const auto pending = std::make_shared<const std::string>(textTrackIdentifier);
     {
         std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+        if (m_latestTextTrackSequence[sourceId] > sequence)
+            return;
+        m_latestTextTrackSequence[sourceId] = sequence;
         m_pendingTextTrackIdentifier = pending;
+        m_pendingTextTrackSourceId = sourceId;
     }
     const auto clearPending = [this, pending]()
     {
         std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
         if (m_pendingTextTrackIdentifier == pending)
+        {
             m_pendingTextTrackIdentifier.reset();
+            m_pendingTextTrackSourceId = -1;
+        }
     };
-    if (!m_backendQueue->scheduleInEventLoop(
-            [this, pending, sourceId, clearPending]()
+    if (!m_backendQueue->callInEventLoop(
+            [this, pending, sourceId, sequence, clearPending]()
             {
+                bool isLatest{false};
+                {
+                    std::lock_guard<std::mutex> lock(m_pendingSubtitleControlsMutex);
+                    isLatest = m_latestTextTrackSequence[sourceId] == sequence;
+                }
+                if (!isLatest)
+                {
+                    clearPending();
+                    return;
+                }
                 auto sourceIt = m_attachedSources.find(sourceId);
                 if (sourceIt != m_attachedSources.end() &&
                     sourceIt->second.getType() == firebolt::rialto::MediaSourceType::SUBTITLE)

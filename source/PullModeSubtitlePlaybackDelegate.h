@@ -44,7 +44,6 @@ private:
 private:
     mutable std::mutex m_mutex;
     std::weak_ptr<GStreamerMSEMediaPlayerClient> m_unavailableClient;
-    mutable std::mutex m_controlDispatchMutex;
     std::atomic<uint64_t> m_muteControlSequence{0};
     std::atomic<uint64_t> m_textTrackControlSequence{0};
     std::atomic<uint64_t> m_offsetControlSequence{0};
