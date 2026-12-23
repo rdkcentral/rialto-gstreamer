@@ -365,18 +365,21 @@ void PullModePlaybackDelegate::invalidatePausedTransition()
 
 bool PullModePlaybackDelegate::completePausedTransition()
 {
+    GST_STATE_LOCK(m_sink);
     if (!m_isStateCommitNeeded.load() || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
     {
-        postAsyncDone();
+        GST_STATE_UNLOCK(m_sink);
         return false;
     }
+
+    const uint64_t generation = m_pausedTransitionGeneration.load();
+    GST_STATE_UNLOCK(m_sink);
 
     struct CallbackData
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
         uint64_t generation;
     };
-    const uint64_t generation = m_pausedTransitionGeneration.load();
     auto *callbackData = new CallbackData{shared_from_this(), generation};
     gst_element_call_async(
         m_sink,
