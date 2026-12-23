@@ -2873,10 +2873,10 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldSendAllSourcesAttached)
     m_sut->pause(kAudioSourceId);
 
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, pause()).WillOnce(Return(true));
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     expectPostMessage();
     m_sut->handleStreamCollection(kAudioStreams, kVideoStreams, kSubtitleStreams);
 
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     expectPostMessage();
     m_sut->sendAllSourcesAttachedIfPossible();
     EXPECT_EQ(m_sut->getClientState(), ClientState::AWAITING_PAUSED);
@@ -2914,12 +2914,15 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAccountForUnavailableSubtitleBe
     m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
 
     expectCallInEventLoop();
+    m_sut->handleStreamCollection(1, -1, -1);
+    expectCallInEventLoop();
     m_sut->handleStreamCollection(1, 0, 1);
 
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     RialtoMSEBaseSink *audioSink = createAudioSink();
     bufferPullerWillBeCreated();
     attachSource(audioSink, firebolt::rialto::MediaSourceType::AUDIO);
+    m_sut->sendAllSourcesAttachedIfPossible();
 
     gst_element_set_state(GST_ELEMENT_CAST(subtitleSink), GST_STATE_NULL);
     gst_object_unref(subtitleSink);
@@ -2930,12 +2933,12 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAccountForUnavailableSubtitleBe
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRestoreStreamCountsOnAttachmentRetry)
 {
     expectCallInEventLoop();
-    m_sut->handleStreamCollection(1, 0, 1);
 
     // Subtitle becomes unavailable while audio is still pending, then the subtitle is retried.
     RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
     m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
     m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
+    m_sut->handleStreamCollection(1, 0, 1);
 
     // Audio alone must not complete attachment, because the retried subtitle is expected again.
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);

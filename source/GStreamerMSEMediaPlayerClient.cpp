@@ -878,15 +878,15 @@ void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::Me
             switch (type)
             {
             case firebolt::rialto::MediaSourceType::AUDIO:
-                if (m_audioStreams > 0 && m_unavailableAudioStreams.insert(sink).second)
+                if (m_unavailableAudioStreams.insert(sink).second && m_audioStreams > 0)
                     m_audioStreams--;
                 break;
             case firebolt::rialto::MediaSourceType::VIDEO:
-                if (m_videoStreams > 0 && m_unavailableVideoStreams.insert(sink).second)
+                if (m_unavailableVideoStreams.insert(sink).second && m_videoStreams > 0)
                     m_videoStreams--;
                 break;
             case firebolt::rialto::MediaSourceType::SUBTITLE:
-                if (m_subtitleStreams > 0 && m_unavailableSubtitleStreams.insert(sink).second)
+                if (m_unavailableSubtitleStreams.insert(sink).second && m_subtitleStreams > 0)
                     m_subtitleStreams--;
                 break;
             default:
@@ -905,15 +905,15 @@ void GStreamerMSEMediaPlayerClient::restoreUnavailableSource(firebolt::rialto::M
             switch (type)
             {
             case firebolt::rialto::MediaSourceType::AUDIO:
-                if (m_unavailableAudioStreams.erase(sink) != 0)
+                if (m_unavailableAudioStreams.erase(sink) != 0 && m_audioStreams != UNKNOWN_STREAMS_NUMBER)
                     m_audioStreams++;
                 break;
             case firebolt::rialto::MediaSourceType::VIDEO:
-                if (m_unavailableVideoStreams.erase(sink) != 0)
+                if (m_unavailableVideoStreams.erase(sink) != 0 && m_videoStreams != UNKNOWN_STREAMS_NUMBER)
                     m_videoStreams++;
                 break;
             case firebolt::rialto::MediaSourceType::SUBTITLE:
-                if (m_unavailableSubtitleStreams.erase(sink) != 0)
+                if (m_unavailableSubtitleStreams.erase(sink) != 0 && m_subtitleStreams != UNKNOWN_STREAMS_NUMBER)
                     m_subtitleStreams++;
                 break;
             default:
@@ -1270,12 +1270,15 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
     m_backendQueue->callInEventLoop(
         [&]()
         {
-            if (m_audioStreams == UNKNOWN_STREAMS_NUMBER)
-                m_audioStreams = audioStreams;
-            if (m_videoStreams == UNKNOWN_STREAMS_NUMBER)
-                m_videoStreams = videoStreams;
-            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
-                m_subtitleStreams = subtitleStreams;
+            if (m_audioStreams == UNKNOWN_STREAMS_NUMBER && audioStreams != UNKNOWN_STREAMS_NUMBER)
+                m_audioStreams = std::max(0, audioStreams - static_cast<int32_t>(m_unavailableAudioStreams.size()));
+            if (m_videoStreams == UNKNOWN_STREAMS_NUMBER && videoStreams != UNKNOWN_STREAMS_NUMBER)
+                m_videoStreams = std::max(0, videoStreams - static_cast<int32_t>(m_unavailableVideoStreams.size()));
+            if (m_subtitleStreams == UNKNOWN_STREAMS_NUMBER && subtitleStreams != UNKNOWN_STREAMS_NUMBER)
+                m_subtitleStreams =
+                    std::max(0, subtitleStreams - static_cast<int32_t>(m_unavailableSubtitleStreams.size()));
+
+            sendAllSourcesAttachedIfPossibleInternal();
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);
