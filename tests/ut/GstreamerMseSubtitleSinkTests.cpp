@@ -21,6 +21,8 @@
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
+#include <chrono>
+#include <future>
 
 using testing::_;
 using testing::DoAll;
@@ -219,7 +221,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionOnlyO
     EXPECT_CALL(m_mediaPipelineMock, pause()).Times(0);
     EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
 
-    EXPECT_TRUE(delegate->completePausedTransition());
+    GST_STATE_LOCK(sink);
+    auto completion = std::async(std::launch::async, [delegate]() { return delegate->completePausedTransition(); });
+    const auto completionStatus = completion.wait_for(std::chrono::seconds(1));
+    GST_STATE_UNLOCK(sink);
+    EXPECT_EQ(std::future_status::ready, completionStatus);
+    EXPECT_TRUE(completion.get());
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
     EXPECT_FALSE(delegate->completePausedTransition());
 
@@ -264,6 +271,54 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldKeepFinalizedSubtitleUnavailableAfte
 
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryUnavailableSubtitleAfterMovingToNewPipeline)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    setPausedState(pipeline, sink);
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
+    EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+
+    gst_object_ref(sink);
+    EXPECT_TRUE(gst_bin_remove(GST_BIN(pipeline), GST_ELEMENT_CAST(sink)));
+    GstElement *newPipeline = createPipelineWithSink(sink);
+
+    auto backend = std::make_unique<testing::StrictMock<firebolt::rialto::MediaPipelineMock>>();
+    auto *backendMock = backend.get();
+    EXPECT_CALL(*m_mediaPipelineFactoryMock, createMediaPipeline(_, _))
+        .WillOnce(Return(testing::ByMove(std::move(backend))));
+    EXPECT_CALL(*backendMock, load(_, _, _, _)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(newPipeline, GST_STATE_PAUSED));
+
+    constexpr int32_t sourceId{42};
+    EXPECT_CALL(*backendMock, attachSource(_))
+        .WillOnce(testing::Invoke(
+            [](auto &source)
+            {
+                source->setId(sourceId);
+                return true;
+            }));
+    EXPECT_CALL(*backendMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(*backendMock, pause()).WillOnce(Return(true));
+    setCaps(sink, caps);
+
+    EXPECT_CALL(*backendMock, removeSource(sourceId)).WillOnce(Return(true));
+    EXPECT_CALL(*backendMock, stop()).WillOnce(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(newPipeline, GST_STATE_NULL));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
+    gst_caps_unref(caps);
+    gst_object_unref(newPipeline);
+    gst_object_unref(pipeline);
+    gst_object_unref(sink);
 }
 
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithQueuedProperties)

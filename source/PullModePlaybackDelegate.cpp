@@ -365,15 +365,12 @@ void PullModePlaybackDelegate::invalidatePausedTransition()
 
 bool PullModePlaybackDelegate::completePausedTransition()
 {
-    GST_STATE_LOCK(m_sink);
-    if (!m_isStateCommitNeeded.load() || GST_STATE_NEXT(m_sink) != GST_STATE_PAUSED)
+    if (!m_isStateCommitNeeded.load())
     {
-        GST_STATE_UNLOCK(m_sink);
         return false;
     }
 
     const uint64_t generation = m_pausedTransitionGeneration.load();
-    GST_STATE_UNLOCK(m_sink);
 
     struct CallbackData
     {

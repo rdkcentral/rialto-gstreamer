@@ -34,12 +34,17 @@ bool PullModeSubtitlePlaybackDelegate::isAttachmentFailed() const
 
 void PullModeSubtitlePlaybackDelegate::notifyAttachmentUnavailable()
 {
-    if (m_attachmentFailed.exchange(true))
+    const auto client = m_mediaPlayerManager.getMediaPlayerClient();
     {
-        return;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_attachmentFailed.exchange(true))
+        {
+            return;
+        }
+        m_unavailableClient = client;
     }
 
-    if (auto client = m_mediaPlayerManager.getMediaPlayerClient())
+    if (client)
     {
         client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink));
     }
@@ -56,6 +61,15 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
+        }
+        const auto client = m_mediaPlayerManager.getMediaPlayerClient();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_unavailableClient.lock() != client)
+            {
+                m_attachmentFailed = false;
+                m_unavailableClient.reset();
+            }
         }
         break;
     }
