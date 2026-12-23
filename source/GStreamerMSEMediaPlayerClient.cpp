@@ -777,7 +777,7 @@ void GStreamerMSEMediaPlayerClient::setSourcePosition(int32_t sourceId, int64_t 
 
 void GStreamerMSEMediaPlayerClient::scheduleSubtitleOffset(int32_t sourceId, int64_t position)
 {
-    m_backendQueue->scheduleInEventLoop(
+    m_backendQueue->callInEventLoop(
         [this, sourceId, position]()
         {
             auto sourceIt = m_attachedSources.find(sourceId);
@@ -1175,7 +1175,7 @@ bool GStreamerMSEMediaPlayerClient::getCachedVolume(double &volume)
 
 void GStreamerMSEMediaPlayerClient::scheduleMute(bool mute, int32_t sourceId)
 {
-    m_backendQueue->scheduleInEventLoop(
+    m_backendQueue->callInEventLoop(
         [this, mute, sourceId]()
         {
             if (m_attachedSources.find(sourceId) == m_attachedSources.end())
@@ -1199,7 +1199,7 @@ bool GStreamerMSEMediaPlayerClient::getMute(int sourceId)
 
 void GStreamerMSEMediaPlayerClient::scheduleTextTrackIdentifier(const std::string &textTrackIdentifier, int32_t sourceId)
 {
-    m_backendQueue->scheduleInEventLoop(
+    m_backendQueue->callInEventLoop(
         [this, textTrackIdentifier, sourceId]()
         {
             auto sourceIt = m_attachedSources.find(sourceId);
