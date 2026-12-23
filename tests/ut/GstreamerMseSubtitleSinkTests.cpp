@@ -372,7 +372,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryUnavailableSubtitleAfterMovingT
     setPausedState(pipeline, sink);
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
-    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(0);
 
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
