@@ -101,7 +101,11 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotAttachSourceWhenPipelineIsBelowPa
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
 
-    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
+    setPausedState(pipeline, sink);
+    const int32_t sourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    allSourcesWillBeAttached();
+    setCaps(sink, caps);
+    setNullState(pipeline, sourceId);
 
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
@@ -195,6 +199,12 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetryAttachAfterFailureWithinSame
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
     setCaps(sink, caps);
+
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    EXPECT_CALL(m_mediaPipelineMock, play(_)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(0);
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PAUSED));
 
     EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
