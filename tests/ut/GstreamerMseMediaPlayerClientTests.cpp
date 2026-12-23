@@ -2951,9 +2951,8 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldAccountForUnavailableSubtitleBe
 
 TEST_F(GstreamerMseMediaPlayerClientTests, ShouldRestoreStreamCountsOnAttachmentRetry)
 {
+    // Subtitle becomes unavailable and is retried before stream counts are discovered.
     expectCallInEventLoop();
-
-    // Subtitle becomes unavailable while audio is still pending, then the subtitle is retried.
     RialtoMSEBaseSink *subtitleSink = createSubtitleSink();
     m_sut->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
     m_sut->restoreUnavailableSource(firebolt::rialto::MediaSourceType::SUBTITLE, subtitleSink);
