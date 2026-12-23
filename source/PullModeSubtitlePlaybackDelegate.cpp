@@ -73,13 +73,14 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
             if (m_unavailableClient.lock() != client)
             {
                 m_attachmentFailed = false;
+                m_sourceAttachFailed = false;
                 m_unavailableClient.reset();
             }
         }
         break;
     }
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
-        if (isAttachmentFailed())
+        if (isAttachmentFailed() || m_sourceAttachFailed)
         {
             bool repostLocalEos{false};
             {
@@ -94,7 +95,7 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         }
         break;
     case GST_STATE_CHANGE_PLAYING_TO_PAUSED:
-        if (isAttachmentFailed())
+        if (isAttachmentFailed() || m_sourceAttachFailed)
         {
             return GST_STATE_CHANGE_SUCCESS;
         }
@@ -148,9 +149,9 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached || isAttachmentFailed())
+        if (m_sourceAttached || m_sourceAttachFailed.load())
         {
-            GST_INFO_OBJECT(m_sink, "Source attachment already completed or failed. Skip calling attachSource");
+            GST_INFO_OBJECT(m_sink, "Source already attached or attachment already failed. Skip calling attachSource");
             break;
         }
 
@@ -168,6 +169,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                       PullModePlaybackDelegate::shared_from_this()))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                m_sourceAttachFailed = true;
                 notifyAttachmentUnavailable();
             }
             else
@@ -211,6 +213,48 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
 
         break;
     }
+    case GST_EVENT_EOS:
+        if (m_sourceAttachFailed.load())
+        {
+            uint64_t eosGeneration{0};
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                eosGeneration = m_eosGeneration.fetch_add(1) + 1;
+                m_isEos = true;
+            }
+            completePausedTransitionAndHandleEos(eosGeneration);
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
+    case GST_EVENT_FLUSH_START:
+        if (m_sourceAttachFailed.load())
+        {
+            std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_eosGeneration.fetch_add(1);
+        }
+        break;
+    case GST_EVENT_FLUSH_STOP:
+        if (m_sourceAttachFailed.load())
+        {
+            gboolean resetTime{FALSE};
+            gst_event_parse_flush_stop(event, &resetTime);
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                m_eosGeneration.fetch_add(1);
+                m_isEos = false;
+                m_isSinkFlushOngoing = false;
+                m_isServerFlushOngoing = false;
+                m_isTimeResetOngoing = false;
+            }
+            if (resetTime)
+            {
+                gst_element_post_message(m_sink, gst_message_new_reset_time(GST_OBJECT_CAST(m_sink), 0));
+            }
+            gst_event_unref(event);
+            return TRUE;
+        }
+        break;
     case GST_EVENT_CUSTOM_DOWNSTREAM:
     case GST_EVENT_CUSTOM_DOWNSTREAM_OOB:
     {
@@ -413,4 +457,29 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
     }
 
     return nullptr;
+}
+
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (m_sourceAttachFailed.load())
+    {
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
+    return PullModePlaybackDelegate::handleBuffer(buffer);
+}
+
+void PullModeSubtitlePlaybackDelegate::handleEos()
+{
+    if (m_sourceAttachFailed.load())
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        m_isEos = true;
+        if (!m_isTeardown && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
+        {
+            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
+            return;
+        }
+    }
+    PullModePlaybackDelegate::handleEos();
 }

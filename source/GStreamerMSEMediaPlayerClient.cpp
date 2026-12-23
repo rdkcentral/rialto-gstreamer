@@ -825,6 +825,14 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
         [&]()
         {
             result = m_clientBackend->attachSource(source);
+            if (!result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+            {
+                m_failedSubtitleSinks.insert(rialtoSink);
+            }
+            else if (result && source->getType() == firebolt::rialto::MediaSourceType::SUBTITLE)
+            {
+                m_failedSubtitleSinks.erase(rialtoSink);
+            }
 
             if (result)
             {
@@ -953,6 +961,12 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
             m_clientState = ClientState::AWAITING_PAUSED;
         }
     }
+}
+
+void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop([&]() { m_failedSubtitleSinks.erase(sink); });
+    removeSource(sourceId);
 }
 
 void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId)
@@ -1367,8 +1381,18 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
+    if (m_audioStreams == UNKNOWN_STREAMS_NUMBER || m_videoStreams == UNKNOWN_STREAMS_NUMBER ||
+        m_subtitleStreams == UNKNOWN_STREAMS_NUMBER)
+    {
+        return false;
+    }
+
+    const int32_t missingSubtitleSources = std::max(0, m_subtitleStreams - attachedSubtitleSources);
+    const int32_t accountedSubtitleFailures =
+        std::min(missingSubtitleSources, static_cast<int32_t>(m_failedSubtitleSinks.size()));
+
     return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
-           attachedSubtitleSources == m_subtitleStreams;
+           attachedSubtitleSources + accountedSubtitleFailures >= m_subtitleStreams;
 }
 
 void GStreamerMSEMediaPlayerClient::handleNeedData(int sourceId, size_t frameCount, uint32_t requestId)
