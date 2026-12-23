@@ -47,7 +47,8 @@ void PullModeSubtitlePlaybackDelegate::notifyAttachmentUnavailable()
     clearBuffers();
     if (client)
     {
-        client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink));
+        client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink),
+                                        shared_from_this());
     }
     completePausedTransition();
 }

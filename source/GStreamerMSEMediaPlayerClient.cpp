@@ -878,10 +878,11 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossible()
 }
 
 void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::MediaSourceType type,
-                                                            RialtoMSEBaseSink *sink)
+                                                            RialtoMSEBaseSink *sink,
+                                                            const std::shared_ptr<IPullModePlaybackDelegate> &delegate)
 {
     m_backendQueue->callInEventLoop(
-        [this, type, sink]()
+        [this, type, sink, delegate]()
         {
             switch (type)
             {
@@ -894,8 +895,12 @@ void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::Me
                     m_videoStreams--;
                 break;
             case firebolt::rialto::MediaSourceType::SUBTITLE:
-                if (m_unavailableSubtitleStreams.insert(sink).second && m_subtitleStreams > 0)
-                    m_subtitleStreams--;
+                if (m_unavailableSubtitleStreams.insert(sink).second)
+                {
+                    m_unavailableSubtitleDelegates[sink] = delegate;
+                    if (m_subtitleStreams > 0)
+                        m_subtitleStreams--;
+                }
                 break;
             default:
                 break;
@@ -921,8 +926,12 @@ void GStreamerMSEMediaPlayerClient::restoreUnavailableSource(firebolt::rialto::M
                     m_videoStreams++;
                 break;
             case firebolt::rialto::MediaSourceType::SUBTITLE:
-                if (m_unavailableSubtitleStreams.erase(sink) != 0 && m_subtitleStreams != UNKNOWN_STREAMS_NUMBER)
-                    m_subtitleStreams++;
+                if (m_unavailableSubtitleStreams.erase(sink) != 0)
+                {
+                    m_unavailableSubtitleDelegates.erase(sink);
+                    if (m_subtitleStreams != UNKNOWN_STREAMS_NUMBER)
+                        m_subtitleStreams++;
+                }
                 break;
             default:
                 break;
@@ -1043,6 +1052,10 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                 for (const auto &source : m_attachedSources)
                 {
                     source.second.m_delegate->handleEos();
+                }
+                for (const auto &[sink, delegate] : m_unavailableSubtitleDelegates)
+                {
+                    delegate->handleEos();
                 }
             }
             break;
