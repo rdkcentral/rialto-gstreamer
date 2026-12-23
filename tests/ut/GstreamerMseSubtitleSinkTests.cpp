@@ -617,7 +617,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreMuteAndHandleFlushAfterAttachm
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachmentAfterFailureOnNextPause)
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemainUnavailableAfterFailureOnNextPause)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
     GstElement *pipeline = createPipelineWithSink(sink);
@@ -627,14 +627,11 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachmentAfterFailureOnNextPau
 
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
 
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(0);
     const GstStateChangeReturn pausedResult{gst_element_set_state(pipeline, GST_STATE_PAUSED)};
     EXPECT_TRUE(pausedResult == GST_STATE_CHANGE_SUCCESS || pausedResult == GST_STATE_CHANGE_ASYNC);
 
-    // The retry attaches successfully, so the pending transition must complete.
-    EXPECT_CALL(m_mediaPipelineMock, pause()).WillRepeatedly(Return(true));
-    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
-    setCaps(sink, caps);
-    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
     if (pausedResult == GST_STATE_CHANGE_ASYNC)
     {
         EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
@@ -643,12 +640,13 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachmentAfterFailureOnNextPau
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
     EXPECT_EQ(GST_STATE_PAUSED, currentState);
 
-    setNullState(pipeline, kSourceId);
+    setCaps(sink, caps);
+    stopPipelineWithoutSubtitleSource(pipeline);
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
 
-TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachmentAfterFlushFollowingFailure)
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldRemainUnavailableAfterFlushFollowingFailure)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
     GstElement *pipeline = createPipelineWithSink(sink);
@@ -658,24 +656,24 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldRetryAttachmentAfterFlushFollowingFa
     EXPECT_TRUE(rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), gst_event_new_flush_stop(TRUE)));
 
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(0);
     const GstStateChangeReturn pausedResult{gst_element_set_state(pipeline, GST_STATE_PAUSED)};
     EXPECT_TRUE(pausedResult == GST_STATE_CHANGE_SUCCESS || pausedResult == GST_STATE_CHANGE_ASYNC);
 
-    EXPECT_CALL(m_mediaPipelineMock, pause()).WillRepeatedly(Return(true));
-    const int32_t kSourceId{subtitleSourceWillBeAttached(createDefaultMediaSource())};
+    GstState currentState{GST_STATE_NULL};
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, &currentState, nullptr, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
     setCaps(sink, caps);
-    sendPlaybackStateNotification(sink, firebolt::rialto::PlaybackState::PAUSED);
 
-    // The retried source must accept and expose buffers, i.e. no stale flush state survived.
     GstBuffer *buffer = gst_buffer_new_and_alloc(1);
     EXPECT_EQ(GST_FLOW_OK, rialto_mse_base_sink_chain(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink), buffer));
 
     auto delegate = std::dynamic_pointer_cast<IPullModePlaybackDelegate>(sink->priv->m_delegate);
     ASSERT_TRUE(delegate);
-    EXPECT_TRUE(delegate->getFrontSample());
-    delegate->popSample();
+    EXPECT_FALSE(delegate->getFrontSample());
 
-    setNullState(pipeline, kSourceId);
+    stopPipelineWithoutSubtitleSource(pipeline);
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
