@@ -17,6 +17,7 @@
  */
 
 #include "Matchers.h"
+#include "PullModeSubtitlePlaybackDelegate.h"
 #include "RialtoGStreamerMSEBaseSinkPrivate.h"
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
@@ -32,6 +33,16 @@ const std::string kTextTrackIdentifier{"TEXT"};
 constexpr bool kMute{true};
 constexpr uint32_t kWindowId{12};
 constexpr bool kIsAsync{true};
+
+class PausedCompletionDelegate : public PullModeSubtitlePlaybackDelegate
+{
+public:
+    explicit PausedCompletionDelegate(GstElement *sink) : PullModeSubtitlePlaybackDelegate(sink) {}
+    using PullModePlaybackDelegate::clearBuffers;
+    using PullModePlaybackDelegate::completePausedTransition;
+
+    void queueSample(GstSample *sample) { m_samples.push(sample); }
+};
 } // namespace
 
 class GstreamerMseSubtitleSinkTests : public RialtoGstTest
@@ -187,6 +198,39 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetryAttachAfterFailureWithinSame
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
 
     gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionOnlyOnce)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    auto delegate = std::make_shared<PausedCompletionDelegate>(GST_ELEMENT_CAST(sink));
+    EXPECT_CALL(*m_controlFactoryMock, createControl()).WillOnce(Return(m_controlMock));
+    EXPECT_CALL(*m_controlMock, registerClient(_, _))
+        .WillOnce(DoAll(SetArgReferee<1>(firebolt::rialto::ApplicationState::RUNNING), Return(true)));
+    delegate->createControlBackend();
+    rialto_mse_base_sink_initialise_delegate(sink, delegate);
+
+    load(pipeline);
+    delegate->postAsyncStart();
+
+    EXPECT_CALL(m_mediaPipelineMock, pause()).Times(0);
+    EXPECT_EQ(GST_STATE_CHANGE_ASYNC, gst_element_set_state(pipeline, GST_STATE_PAUSED));
+
+    EXPECT_TRUE(delegate->completePausedTransition());
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    EXPECT_FALSE(delegate->completePausedTransition());
+
+    delegate->queueSample(gst_sample_new(nullptr, nullptr, nullptr, nullptr));
+    EXPECT_TRUE(delegate->getFrontSample());
+    delegate->clearBuffers();
+    EXPECT_FALSE(delegate->getFrontSample());
+
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
     gst_object_unref(pipeline);
 }
 
