@@ -144,6 +144,17 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             return TRUE;
         }
         break;
+    case GST_EVENT_STREAM_START:
+    {
+        const gchar *streamId = nullptr;
+        gst_event_parse_stream_start(event, &streamId);
+        if (streamId)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_streamId = streamId;
+        }
+        break;
+    }
     case GST_EVENT_CAPS:
     {
         GstCaps *caps;
@@ -164,8 +175,13 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             {
                 break;
             }
+            std::optional<std::string> streamId;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                streamId = m_streamId;
+            }
             if (!client->attachSource(subtitleSource, RIALTO_MSE_BASE_SINK(m_sink),
-                                      PullModePlaybackDelegate::shared_from_this()))
+                                      PullModePlaybackDelegate::shared_from_this(), streamId))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
                 notifyAttachmentUnavailable();
