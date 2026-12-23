@@ -852,6 +852,7 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
                     m_attachedSources.emplace(source->getId(),
                                               AttachedSource(rialtoSink, bufferPuller, delegate, source->getType()));
                     delegate->setSourceId(source->getId());
+                    delegate->setSourceAttached(true);
                     m_flushAndDataSynchronizer.addSource(source->getId());
                     bufferPuller->start();
                 }
@@ -866,6 +867,59 @@ bool GStreamerMSEMediaPlayerClient::attachSource(std::unique_ptr<firebolt::rialt
 void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossible()
 {
     m_backendQueue->callInEventLoop([&]() { sendAllSourcesAttachedIfPossibleInternal(); });
+}
+
+void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::MediaSourceType type,
+                                                            RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [this, type, sink]()
+        {
+            switch (type)
+            {
+            case firebolt::rialto::MediaSourceType::AUDIO:
+                if (m_audioStreams > 0 && m_unavailableAudioStreams.insert(sink).second)
+                    m_audioStreams--;
+                break;
+            case firebolt::rialto::MediaSourceType::VIDEO:
+                if (m_videoStreams > 0 && m_unavailableVideoStreams.insert(sink).second)
+                    m_videoStreams--;
+                break;
+            case firebolt::rialto::MediaSourceType::SUBTITLE:
+                if (m_subtitleStreams > 0 && m_unavailableSubtitleStreams.insert(sink).second)
+                    m_subtitleStreams--;
+                break;
+            default:
+                break;
+            }
+            sendAllSourcesAttachedIfPossibleInternal();
+        });
+}
+
+void GStreamerMSEMediaPlayerClient::restoreUnavailableSource(firebolt::rialto::MediaSourceType type,
+                                                             RialtoMSEBaseSink *sink)
+{
+    m_backendQueue->callInEventLoop(
+        [this, type, sink]()
+        {
+            switch (type)
+            {
+            case firebolt::rialto::MediaSourceType::AUDIO:
+                if (m_unavailableAudioStreams.erase(sink) != 0)
+                    m_audioStreams++;
+                break;
+            case firebolt::rialto::MediaSourceType::VIDEO:
+                if (m_unavailableVideoStreams.erase(sink) != 0)
+                    m_videoStreams++;
+                break;
+            case firebolt::rialto::MediaSourceType::SUBTITLE:
+                if (m_unavailableSubtitleStreams.erase(sink) != 0)
+                    m_subtitleStreams++;
+                break;
+            default:
+                break;
+            }
+        });
 }
 
 void GStreamerMSEMediaPlayerClient::setStopping(bool stopping)

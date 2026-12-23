@@ -299,7 +299,10 @@ public:
         expectCallInEventLoop();
         EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(mediaSource.get()))).WillOnce(Return(true));
         if (!delegate)
+        {
             EXPECT_CALL(*m_delegateMock, setSourceId(id));
+            EXPECT_CALL(*m_delegateMock, setSourceAttached(true));
+        }
         EXPECT_TRUE(m_sut->attachSource(mediaSource, sink, delegate ? delegate : m_delegateMock));
         return id;
     }

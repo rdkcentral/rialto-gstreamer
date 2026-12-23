@@ -27,15 +27,40 @@ PullModeSubtitlePlaybackDelegate::PullModeSubtitlePlaybackDelegate(GstElement *s
     m_isAsync = false;
 }
 
+bool PullModeSubtitlePlaybackDelegate::isAttachmentFailed() const
+{
+    return m_attachmentFailed.load();
+}
+
+void PullModeSubtitlePlaybackDelegate::notifyAttachmentUnavailable()
+{
+    if (m_attachmentFailed.exchange(true))
+    {
+        return;
+    }
+
+    if (auto client = m_mediaPlayerManager.getMediaPlayerClient())
+    {
+        client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink));
+    }
+}
+
 GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChange transition)
 {
     switch (transition)
     {
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
+        invalidatePausedTransition();
+        m_attachmentFailed = false;
         if (!attachToMediaClientAndSetStreamsNumber())
         {
             return GST_STATE_CHANGE_FAILURE;
+        }
+        if (auto retryClient = m_mediaPlayerManager.getMediaPlayerClient())
+        {
+            retryClient->restoreUnavailableSource(firebolt::rialto::MediaSourceType::SUBTITLE,
+                                                  RIALTO_MSE_BASE_SINK(m_sink));
         }
     }
     default:
@@ -52,9 +77,9 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached)
+        if (m_sourceAttached || isAttachmentFailed())
         {
-            GST_INFO_OBJECT(m_sink, "Source already attached. Skip calling attachSource");
+            GST_INFO_OBJECT(m_sink, "Source attachment already completed or failed. Skip calling attachSource");
             break;
         }
 
@@ -68,10 +93,12 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                                                     PullModePlaybackDelegate::shared_from_this())))
             {
                 GST_ERROR_OBJECT(m_sink, "Failed to attach SUBTITLE source");
+                notifyAttachmentUnavailable();
             }
             else
             {
-                m_sourceAttached = true;
+                m_attachmentFailed = false;
+                setSourceAttached(true);
                 if (m_isMuteQueued)
                 {
                     client->setMute(m_isMuted, m_sourceId);
