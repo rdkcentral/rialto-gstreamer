@@ -196,9 +196,36 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetryAttachAfterFailureWithinSame
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
     EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
 
+    auto delegate = std::dynamic_pointer_cast<IPullModePlaybackDelegate>(sink->priv->m_delegate);
+    ASSERT_TRUE(delegate);
+    EXPECT_EQ(GST_FLOW_OK, delegate->handleBuffer(gst_buffer_new_and_alloc(1)));
+    EXPECT_TRUE(delegate->getFrontSample());
+
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
     setCaps(sink, caps);
+    EXPECT_FALSE(delegate->getFrontSample());
+
+    auto discardedBuffers = std::async(std::launch::async,
+                                       [delegate]()
+                                       {
+                                           for (unsigned bufferIndex = 0; bufferIndex < 32; ++bufferIndex)
+                                           {
+                                               if (delegate->handleBuffer(gst_buffer_new_and_alloc(1)) != GST_FLOW_OK)
+                                               {
+                                                   return false;
+                                               }
+                                           }
+                                           return true;
+                                       });
+    const auto discardStatus = discardedBuffers.wait_for(std::chrono::seconds(1));
+    EXPECT_EQ(std::future_status::ready, discardStatus);
+    if (discardStatus != std::future_status::ready)
+    {
+        gst_element_set_state(pipeline, GST_STATE_READY);
+    }
+    EXPECT_TRUE(discardedBuffers.get());
+    EXPECT_FALSE(delegate->getFrontSample());
 
     EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
     EXPECT_CALL(m_mediaPipelineMock, play(_)).Times(0);

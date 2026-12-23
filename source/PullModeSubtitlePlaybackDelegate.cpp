@@ -44,6 +44,7 @@ void PullModeSubtitlePlaybackDelegate::notifyAttachmentUnavailable()
         m_unavailableClient = client;
     }
 
+    clearBuffers();
     if (client)
     {
         client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink));
@@ -89,6 +90,16 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
         completePausedTransition();
     }
     return result;
+}
+
+GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
+{
+    if (isAttachmentFailed())
+    {
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
+    return PullModePlaybackDelegate::handleBuffer(buffer);
 }
 
 gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *parent, GstEvent *event)
