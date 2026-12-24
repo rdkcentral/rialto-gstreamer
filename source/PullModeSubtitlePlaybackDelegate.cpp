@@ -463,16 +463,6 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
     return nullptr;
 }
 
-GstFlowReturn PullModeSubtitlePlaybackDelegate::handleBuffer(GstBuffer *buffer)
-{
-    if (m_attachFailed.load())
-    {
-        gst_buffer_unref(buffer);
-        return GST_FLOW_OK;
-    }
-    return PullModePlaybackDelegate::handleBuffer(buffer);
-}
-
 void PullModeSubtitlePlaybackDelegate::handleEos()
 {
     if (m_attachFailed.load())

@@ -74,6 +74,9 @@ public:
 
 protected:
     bool attachToMediaClientAndSetStreamsNumber(const uint32_t maxVideoWidth = 0, const uint32_t maxVideoHeight = 0);
+    void clearBuffers();
+    void invalidatePausedTransition();
+    bool completePausedTransition();
     void postAsyncDone();
     bool completePausedTransitionAndHandleEos(uint64_t eosGeneration);
 

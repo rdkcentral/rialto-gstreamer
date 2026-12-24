@@ -471,7 +471,7 @@ void PullModePlaybackDelegate::clearBuffers()
 
 void PullModePlaybackDelegate::invalidatePausedTransition()
 {
-    m_pausedTransitionGeneration++;
+    m_transitionGeneration++;
 }
 
 bool PullModePlaybackDelegate::completePausedTransition()
@@ -481,7 +481,7 @@ bool PullModePlaybackDelegate::completePausedTransition()
         return false;
     }
 
-    const uint64_t generation = m_pausedTransitionGeneration.load();
+    const uint64_t generation = m_transitionGeneration.load();
 
     struct CallbackData
     {
@@ -495,7 +495,7 @@ bool PullModePlaybackDelegate::completePausedTransition()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            const bool shouldContinue = data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
+            const bool shouldContinue = data->delegate->m_transitionGeneration.load() == data->generation &&
                                         data->delegate->m_isStateCommitNeeded.load() &&
                                         GST_STATE(element) == GST_STATE_READY &&
                                         GST_STATE_NEXT(element) == GST_STATE_PAUSED;
