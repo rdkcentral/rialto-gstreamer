@@ -315,6 +315,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         }
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_isSinkFlushOngoing = true;
             clearBuffersUnlocked();
             m_sourceAttached = false;
         }
