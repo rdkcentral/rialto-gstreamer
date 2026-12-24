@@ -99,7 +99,6 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
-    m_isSinkFlushOngoing = true;
     m_parkedPullWakeup.cancel();
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
@@ -303,14 +302,19 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
             postAsyncDone();
         }
 
-        client->removeSource(m_sourceId);
+        client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_isSinkFlushOngoing = true;
             clearBuffersUnlocked();
             m_sourceAttached = false;
         }
         break;
     case GST_STATE_CHANGE_READY_TO_NULL:
+        if (client && m_sourceId < 0)
+        {
+            client->retireSubtitleSink(RIALTO_MSE_BASE_SINK(m_sink));
+        }
         // Playback will be stopped once all sources are finished and ref count
         // of the media pipeline object reaches 0
         m_mediaPlayerManager.releaseMediaPlayerClient();
@@ -371,7 +375,6 @@ bool PullModePlaybackDelegate::completePausedTransition()
     }
 
     const uint64_t generation = m_pausedTransitionGeneration.load();
-
     struct CallbackData
     {
         std::shared_ptr<PullModePlaybackDelegate> delegate;
@@ -384,18 +387,28 @@ bool PullModePlaybackDelegate::completePausedTransition()
         {
             auto *data = static_cast<CallbackData *>(userData);
             GST_STATE_LOCK(element);
-            const bool shouldContinue = data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
-                                        data->delegate->m_isStateCommitNeeded.load() &&
-                                        GST_STATE(element) == GST_STATE_READY &&
-                                        GST_STATE_NEXT(element) == GST_STATE_PAUSED;
-            if (shouldContinue)
+            bool stateTransitionCompleted{false};
+            if (data->delegate->m_pausedTransitionGeneration.load() == data->generation &&
+                data->delegate->m_isStateCommitNeeded.load() && GST_STATE(element) == GST_STATE_READY &&
+                (GST_STATE_NEXT(element) == GST_STATE_PAUSED || GST_STATE_NEXT(element) == GST_STATE_PLAYING))
             {
-                data->delegate->m_isStateCommitNeeded = false;
-                gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
-                gst_element_post_message(element,
-                                         gst_message_new_async_done(GST_OBJECT_CAST(element), GST_CLOCK_TIME_NONE));
+                const GstStateChangeReturn result = gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
+                stateTransitionCompleted = result == GST_STATE_CHANGE_SUCCESS;
+                if (stateTransitionCompleted)
+                {
+                    data->delegate->postAsyncDone();
+                }
             }
             GST_STATE_UNLOCK(element);
+            if (stateTransitionCompleted)
+            {
+                std::lock_guard<std::mutex> lock(data->delegate->m_sinkMutex);
+                if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
+                    !data->delegate->m_isServerFlushOngoing)
+                {
+                    gst_element_post_message(element, gst_message_new_eos(GST_OBJECT_CAST(element)));
+                }
+            }
         },
         callbackData, [](gpointer userData) { delete static_cast<CallbackData *>(userData); });
     return true;
@@ -969,6 +982,20 @@ void PullModePlaybackDelegate::changePlaybackRate(GstEvent *event)
 
 void PullModePlaybackDelegate::startFlushing()
 {
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        GST_INFO_OBJECT(m_sink, "Skipping local flush synchronizer wait for unattached SUBTITLE source");
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        if (!m_isSinkFlushOngoing)
+        {
+            m_isEos = false;
+            m_isSinkFlushOngoing = true;
+            m_segmentSet = false;
+            clearBuffersUnlocked();
+        }
+        return;
+    }
+
     std::shared_ptr<GStreamerMSEMediaPlayerClient> client = m_mediaPlayerManager.getMediaPlayerClient();
     if (client)
     {
@@ -1012,6 +1039,12 @@ void PullModePlaybackDelegate::flushServer(bool resetTime)
         return;
     }
 
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        GST_INFO_OBJECT(m_sink, "Skipping server flush for unattached SUBTITLE source");
+        return;
+    }
+
     {
         std::unique_lock<std::mutex> lock(m_sinkMutex);
         m_isServerFlushOngoing = true;
@@ -1027,6 +1060,20 @@ GstFlowReturn PullModePlaybackDelegate::handleBuffer(GstBuffer *buffer)
                    GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
 
     std::unique_lock<std::mutex> lock(m_sinkMutex);
+
+    if (m_mediaSourceType == firebolt::rialto::MediaSourceType::SUBTITLE && !m_sourceAttached)
+    {
+        if (m_isSinkFlushOngoing)
+        {
+            GST_DEBUG_OBJECT(m_sink, "Discarding unavailable SUBTITLE buffer during flushing");
+            gst_buffer_unref(buffer);
+            return GST_FLOW_FLUSHING;
+        }
+
+        GST_DEBUG_OBJECT(m_sink, "Discarding unavailable SUBTITLE buffer");
+        gst_buffer_unref(buffer);
+        return GST_FLOW_OK;
+    }
 
     const auto maxSize = kMaxInternalBuffersQueueSize;
     if (m_samples.size() >= maxSize)

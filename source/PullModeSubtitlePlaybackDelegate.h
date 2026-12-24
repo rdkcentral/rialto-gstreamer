@@ -47,6 +47,7 @@ private:
     mutable std::mutex m_mutex;
     std::weak_ptr<GStreamerMSEMediaPlayerClient> m_unavailableClient;
     std::atomic<bool> m_attachmentFailed{false};
+    std::atomic<bool> m_isLocalFlushOngoing{false};
     bool m_isLocalEos{false};
     std::string m_textTrackIdentifier{};
     bool m_isTextTrackIdentifierQueued{false};
@@ -54,4 +55,5 @@ private:
     bool m_isMuteQueued{false};
     uint32_t m_videoId{0};
     std::optional<int64_t> m_queuedOffset{};
+    std::atomic<uint64_t> m_subtitleGeneration{0};
 };
