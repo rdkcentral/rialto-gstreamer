@@ -476,8 +476,8 @@ void PullModeSubtitlePlaybackDelegate::handleEos()
         if (!m_isTeardown && !m_isSinkFlushOngoing && !m_isServerFlushOngoing)
         {
             gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
-            return;
         }
+        return;
     }
     PullModePlaybackDelegate::handleEos();
 }

@@ -743,6 +743,8 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldPostUnavailableEosWhilePlayingWithou
 
     EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(testing::AtLeast(0)).WillRepeatedly(Return(true));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_READY));
+    sink->priv->m_delegate->handleEos();
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).Times(0);
     const GstStateChangeReturn pausedResult{gst_element_set_state(pipeline, GST_STATE_PAUSED)};
     EXPECT_TRUE(pausedResult == GST_STATE_CHANGE_SUCCESS || pausedResult == GST_STATE_CHANGE_ASYNC);
