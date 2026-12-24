@@ -69,14 +69,21 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
             return GST_STATE_CHANGE_FAILURE;
         }
         const auto client = m_mediaPlayerManager.getMediaPlayerClient();
+        bool failedForCurrentClient{false};
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_unavailableClient.lock() != client)
+            failedForCurrentClient = m_unavailableClient.lock() == client;
+            if (!failedForCurrentClient)
             {
                 m_attachmentFailed = false;
                 m_sourceAttachFailed = false;
                 m_unavailableClient.reset();
             }
+        }
+        if (failedForCurrentClient && client)
+        {
+            client->notifySourceUnavailable(firebolt::rialto::MediaSourceType::SUBTITLE, RIALTO_MSE_BASE_SINK(m_sink),
+                                            PullModePlaybackDelegate::shared_from_this());
         }
         break;
     }

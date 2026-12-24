@@ -415,7 +415,8 @@ private:
     std::unordered_set<RialtoMSEBaseSink *> m_unavailableAudioStreams;
     std::unordered_set<RialtoMSEBaseSink *> m_unavailableVideoStreams;
     std::unordered_set<RialtoMSEBaseSink *> m_unavailableSubtitleStreams;
-    std::unordered_map<RialtoMSEBaseSink *, std::shared_ptr<IPullModePlaybackDelegate>> m_unavailableSubtitleDelegates;
+    std::unordered_map<const RialtoMSEBaseSink *, std::weak_ptr<IPullModePlaybackDelegate>>
+        m_unavailableSubtitleDelegates;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};

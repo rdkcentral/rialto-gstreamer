@@ -895,13 +895,14 @@ void GStreamerMSEMediaPlayerClient::notifySourceUnavailable(firebolt::rialto::Me
                     m_videoStreams--;
                 break;
             case firebolt::rialto::MediaSourceType::SUBTITLE:
-                if (m_unavailableSubtitleStreams.insert(sink).second)
-                {
+            {
+                const bool newlyUnavailable = m_unavailableSubtitleStreams.insert(sink).second;
+                if (delegate)
                     m_unavailableSubtitleDelegates[sink] = delegate;
-                    if (m_subtitleStreams > 0)
-                        m_subtitleStreams--;
-                }
+                if (newlyUnavailable && m_subtitleStreams > 0)
+                    m_subtitleStreams--;
                 break;
+            }
             default:
                 break;
             }
@@ -974,7 +975,12 @@ void GStreamerMSEMediaPlayerClient::sendAllSourcesAttachedIfPossibleInternal()
 
 void GStreamerMSEMediaPlayerClient::removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink)
 {
-    m_backendQueue->callInEventLoop([&]() { m_failedSubtitleSinks.erase(sink); });
+    m_backendQueue->callInEventLoop(
+        [this, sink]()
+        {
+            m_failedSubtitleSinks.erase(sink);
+            m_unavailableSubtitleDelegates.erase(sink);
+        });
     removeSource(sourceId);
 }
 
@@ -1055,7 +1061,10 @@ void GStreamerMSEMediaPlayerClient::handlePlaybackStateChange(firebolt::rialto::
                 }
                 for (const auto &[sink, delegate] : m_unavailableSubtitleDelegates)
                 {
-                    delegate->handleEos();
+                    if (const auto liveDelegate = delegate.lock())
+                    {
+                        liveDelegate->handleEos();
+                    }
                 }
             }
             break;
@@ -1401,8 +1410,17 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
     }
 
     const int32_t missingSubtitleSources = std::max(0, m_subtitleStreams - attachedSubtitleSources);
-    const int32_t accountedSubtitleFailures =
-        std::min(missingSubtitleSources, static_cast<int32_t>(m_failedSubtitleSinks.size()));
+    const int32_t accountedSubtitleFailures = std::min(
+        missingSubtitleSources,
+        static_cast<int32_t>(std::count_if(m_failedSubtitleSinks.begin(), m_failedSubtitleSinks.end(),
+                                           [this](const RialtoMSEBaseSink *sink)
+                                           {
+                                               return std::none_of(
+                                                   m_unavailableSubtitleStreams.begin(),
+                                                   m_unavailableSubtitleStreams.end(),
+                                                   [sink](RialtoMSEBaseSink *unavailableSink)
+                                                   { return unavailableSink == sink; });
+                                           })));
 
     return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams &&
            attachedSubtitleSources + accountedSubtitleFailures >= m_subtitleStreams;
