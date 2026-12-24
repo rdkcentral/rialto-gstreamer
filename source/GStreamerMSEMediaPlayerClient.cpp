@@ -130,7 +130,7 @@ void GStreamerMSEMediaPlayerClient::notifyAudioData(bool hasData) {}
 
 void GStreamerMSEMediaPlayerClient::notifyNeedMediaData(
     int32_t sourceId, size_t frameCount, uint32_t needDataRequestId,
-    const std::shared_ptr<firebolt::rialto::MediaPlayerShmInfo> & /*shmInfo*/)
+    const firebolt::rialto::MediaPlayerShmInfo * /*shmInfo*/)
 {
     m_backendQueue->postMessage(std::make_shared<NeedDataMessage>(sourceId, frameCount, needDataRequestId, this));
 
