@@ -220,7 +220,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldNotRetryAttachAfterFailureWithinSame
     setPausedState(pipeline, sink);
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
-    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(0);
 
     auto delegate = std::dynamic_pointer_cast<IPullModePlaybackDelegate>(sink->priv->m_delegate);
     ASSERT_TRUE(delegate);
@@ -273,6 +273,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompleteUnavailableEosReceivedBefore
     setPausedState(pipeline, sink);
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(0);
 
     GstCaps *caps{createDefaultCaps()};
     GST_STATE_LOCK(sink);
@@ -289,7 +290,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompleteUnavailableEosReceivedBefore
     EXPECT_EQ(GST_MESSAGE_EOS, GST_MESSAGE_TYPE(message));
     gst_message_unref(message);
 
-    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(0);
     EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
     gst_caps_unref(caps);
@@ -328,7 +329,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompletePendingPausedTransitionOnlyO
     delegate->clearBuffers();
     EXPECT_FALSE(delegate->getFrontSample());
 
-    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).WillOnce(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(0);
     EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
     gst_object_unref(pipeline);
@@ -342,7 +343,7 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldKeepFinalizedSubtitleUnavailableAfte
     setPausedState(pipeline, sink);
     EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).WillOnce(Return(false));
     EXPECT_CALL(m_mediaPipelineMock, allSourcesAttached()).WillOnce(Return(true));
-    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(2).WillRepeatedly(Return(true));
+    EXPECT_CALL(m_mediaPipelineMock, removeSource(-1)).Times(0);
 
     GstCaps *caps{createDefaultCaps()};
     setCaps(sink, caps);
