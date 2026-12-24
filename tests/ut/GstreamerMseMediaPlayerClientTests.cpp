@@ -2954,7 +2954,16 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepLatestPendingSubtitleContro
     RialtoMSEBaseSink *sink = createSubtitleSink();
     bufferPullerWillBeCreated();
     const int32_t sourceId = attachSource(sink, firebolt::rialto::MediaSourceType::SUBTITLE);
-    expectCallInEventLoop();
+
+    std::vector<std::function<void()>> pendingCallbacks;
+    EXPECT_CALL(m_messageQueueMock, callInEventLoop(_))
+        .WillRepeatedly(Invoke(
+            [&pendingCallbacks](const auto &callback)
+            {
+                pendingCallbacks.push_back(callback);
+                return true;
+            }));
+
     const std::string firstTrack{"FIRST"}, latestTrack{"LATEST"};
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMute(true, sourceId)).Times(0);
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, setMute(false, sourceId)).WillOnce(Return(true));
@@ -2965,6 +2974,17 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldKeepLatestPendingSubtitleContro
     m_sut->scheduleTextTrackIdentifier(latestTrack, sourceId, 2);
     m_sut->scheduleTextTrackIdentifier(firstTrack, sourceId, 1);
 
+    EXPECT_TRUE(pendingCallbacks.size() > 0);
+    EXPECT_FALSE(m_sut->getMute(sourceId));
+    EXPECT_EQ(latestTrack, m_sut->getTextTrackIdentifier());
+
+    for (const auto &callback : pendingCallbacks)
+    {
+        callback();
+    }
+
+    EXPECT_CALL(m_messageQueueMock, callInEventLoop(_))
+        .WillRepeatedly(Invoke([](const auto &callback) { callback(); return true; }));
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, getMute(_, sourceId))
         .WillOnce(DoAll(SetArgReferee<0>(false), Return(true)));
     const std::string backendTrack{"BACKEND"};
