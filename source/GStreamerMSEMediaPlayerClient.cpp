@@ -1417,9 +1417,15 @@ bool GStreamerMSEMediaPlayerClient::areAllStreamsAttached()
         }
     }
 
+    const int32_t accountedSubtitleFailures = static_cast<int32_t>(std::count_if(
+        m_failedSubtitleSinks.begin(), m_failedSubtitleSinks.end(),
+        [this](const RialtoMSEBaseSink *sink)
+        {
+            return std::none_of(m_unavailableSubtitleStreams.begin(), m_unavailableSubtitleStreams.end(),
+                                [sink](RialtoMSEBaseSink *unavailableSink) { return unavailableSink == sink; });
+        }));
     const bool subtitlesAccountedFor = m_subtitleStreams != UNKNOWN_STREAMS_NUMBER &&
-                                       attachedSubtitleSources + static_cast<int32_t>(m_failedSubtitleSinks.size()) >=
-                                           m_subtitleStreams;
+                                       attachedSubtitleSources + accountedSubtitleFailures >= m_subtitleStreams;
 
     return attachedVideoSources == m_videoStreams && attachedAudioSources == m_audioStreams && subtitlesAccountedFor;
 }

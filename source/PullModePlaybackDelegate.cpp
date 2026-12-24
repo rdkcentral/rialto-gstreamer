@@ -99,7 +99,6 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
-    m_isSinkFlushOngoing = true;
     m_parkedPullWakeup.cancel();
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
