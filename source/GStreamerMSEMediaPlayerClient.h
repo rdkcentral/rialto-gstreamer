@@ -416,6 +416,10 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
+    std::unordered_set<RialtoMSEBaseSink *> m_unavailableAudioStreams;
+    std::unordered_set<RialtoMSEBaseSink *> m_unavailableVideoStreams;
+    std::unordered_set<RialtoMSEBaseSink *> m_unavailableSubtitleStreams;
+    std::unordered_map<RialtoMSEBaseSink *, std::shared_ptr<IPullModePlaybackDelegate>> m_unavailableSubtitleDelegates;
     std::unordered_map<const RialtoMSEBaseSink *, std::string> m_failedSubtitleSinkStreamIds;
     std::unordered_set<const RialtoMSEBaseSink *> m_failedSubtitleSinksWithoutStreamId;
     std::unordered_set<std::string> m_failedSubtitleStreamIds;
