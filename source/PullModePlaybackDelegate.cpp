@@ -305,6 +305,7 @@ GstStateChangeReturn PullModePlaybackDelegate::changeState(GstStateChange transi
         client->removeSource(m_sourceId, RIALTO_MSE_BASE_SINK(m_sink));
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
+            m_isSinkFlushOngoing = true;
             clearBuffersUnlocked();
             m_sourceAttached = false;
         }
