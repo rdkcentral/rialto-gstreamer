@@ -59,6 +59,7 @@ GstStateChangeReturn PullModeSubtitlePlaybackDelegate::changeState(GstStateChang
     case GST_STATE_CHANGE_READY_TO_PAUSED:
     {
         invalidatePausedTransition();
+        m_isLocalFlushOngoing = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_isLocalEos = false;

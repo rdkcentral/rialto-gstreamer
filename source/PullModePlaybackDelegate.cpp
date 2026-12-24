@@ -99,7 +99,6 @@ PullModePlaybackDelegate::~PullModePlaybackDelegate()
 
 void PullModePlaybackDelegate::clearBuffersUnlocked()
 {
-    m_isSinkFlushOngoing = true;
     m_parkedPullWakeup.cancel();
     m_needDataCondVariable.notify_all();
     while (!m_samples.empty())
@@ -394,11 +393,14 @@ bool PullModePlaybackDelegate::completePausedTransition()
             {
                 const GstStateChangeReturn result = gst_element_continue_state(element, GST_STATE_CHANGE_SUCCESS);
                 stateTransitionCompleted = result == GST_STATE_CHANGE_SUCCESS;
+                if (stateTransitionCompleted)
+                {
+                    data->delegate->postAsyncDone();
+                }
             }
             GST_STATE_UNLOCK(element);
             if (stateTransitionCompleted)
             {
-                data->delegate->postAsyncDone();
                 std::lock_guard<std::mutex> lock(data->delegate->m_sinkMutex);
                 if (data->delegate->m_isEos && !data->delegate->m_isSinkFlushOngoing &&
                     !data->delegate->m_isServerFlushOngoing)
