@@ -1448,10 +1448,10 @@ void GStreamerMSEMediaPlayerClient::handleStreamCollection(int32_t audioStreams,
                 m_subtitleStreams =
                     std::max(0, subtitleStreams - static_cast<int32_t>(m_unavailableSubtitleStreams.size()));
 
-            sendAllSourcesAttachedIfPossibleInternal();
-
             if (m_subtitleStreams == 1)
                 reconcileSupersededSubtitleFailures();
+
+            sendAllSourcesAttachedIfPossibleInternal();
 
             GST_INFO("Updated number of streams. New streams' numbers; video=%d, audio=%d, text=%d", m_videoStreams,
                      m_audioStreams, m_subtitleStreams);

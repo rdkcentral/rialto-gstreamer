@@ -3202,6 +3202,7 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldReconcileMixedFailureWhenCounts
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, removeSource(replacementId)).WillOnce(Return(true));
     m_sut->removeSource(replacementId, replacementSubtitleSink);
 
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).Times(0);
     expectCallInEventLoop();
     m_sut->handleStreamCollection(1, 1, 1);
 
