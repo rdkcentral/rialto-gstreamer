@@ -1905,10 +1905,9 @@ TEST_F(GstreamerMseMediaPlayerClientTests, ShouldStartAudioVideoWhenSubtitleFail
     EXPECT_CALL(*m_mediaPlayerClientBackendMock, attachSource(PtrMatcher(subtitleSource.get()))).WillOnce(Return(false));
     EXPECT_FALSE(m_sut->attachSource(subtitleSource, subtitleSink, m_delegateMock));
 
+    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
     expectCallInEventLoop();
     m_sut->handleStreamCollection(1, 1, 1);
-    EXPECT_CALL(*m_mediaPlayerClientBackendMock, allSourcesAttached()).WillOnce(Return(true));
-    m_sut->sendAllSourcesAttachedIfPossible();
     EXPECT_EQ(m_sut->getClientState(), ClientState::READY);
 
     for (RialtoMSEBaseSink *sink : {audioSink, videoSink, subtitleSink})

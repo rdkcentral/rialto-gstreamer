@@ -340,7 +340,7 @@ public:
     void setSourcePosition(int32_t sourceId, int64_t position, bool resetTime, double appliedRate = 1.0,
                            uint64_t stopPosition = GST_CLOCK_TIME_NONE);
     void notifySourceUnavailable(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink,
-                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate = {});
     void restoreUnavailableSource(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
     void setSubtitleOffset(int32_t sourceId, int64_t position);
     void processAudioGap(int64_t position, uint32_t duration, int64_t discontinuityGap, bool audioAac);
