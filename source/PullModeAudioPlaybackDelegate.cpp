@@ -475,9 +475,9 @@ void PullModeAudioPlaybackDelegate::setProperty(const Property &type, const GVal
 
         firebolt::rialto::EaseType easeType = convertCharToEaseType(easeTypeChar);
 
-        // A zero-duration fade is sent as a 1 ms fade so the server applies it through the sink's audio-fade
-        // property rather than as an immediate volume change.
-        const uint32_t fadeDuration = (duration == 0) ? kMinAudioFadeDurationMs : duration;
+        // A zero-duration fade is sent as kInstantAudioFadeDuration so the server applies it as a fade rather than
+        // as an immediate stream volume change.
+        const uint32_t fadeDuration = (duration == 0) ? kInstantAudioFadeDuration : duration;
 
         {
             std::lock_guard<std::mutex> lock(m_audioFadeConfigMutex);
