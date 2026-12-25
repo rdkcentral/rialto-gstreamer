@@ -39,6 +39,7 @@ add_library(gstrialtosinks
         MessageQueue.cpp
         PullModeAudioPlaybackDelegate.cpp
         PullModePlaybackDelegate.cpp
+        PullModeRequestPark.cpp
         PullModeSubtitlePlaybackDelegate.cpp
         PullModeVideoPlaybackDelegate.cpp
         PushModeAudioPlaybackDelegate.cpp

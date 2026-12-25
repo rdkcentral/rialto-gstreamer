@@ -47,6 +47,7 @@ public:
     GstRefSample &operator=(GstRefSample &&) = delete;
     ~GstRefSample();
     explicit operator bool() const;
+    GstSample *get() const { return m_sample; }
     GstBuffer *getBuffer() const;
     GstCaps *getCaps() const;
 

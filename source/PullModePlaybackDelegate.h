@@ -26,12 +26,14 @@
 
 #include "ControlBackendInterface.h"
 #include "MediaPlayerManager.h"
+#include "PullModeRequestPark.h"
 #include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <vector>
 
 class PullModePlaybackDelegate : public IPullModePlaybackDelegate,
                                  public firebolt::rialto::IControlClient,
@@ -61,6 +63,10 @@ public:
     GstFlowReturn handleBuffer(GstBuffer *buffer) override;
     GstRefSample getFrontSample() const override;
     void popSample() override;
+    bool popSampleIfActive(const GstRefSample &sample, const std::atomic<bool> &cancelled) override;
+    VideoPullAvailability prepareVideoPull(std::function<void()> wake,
+                                           std::weak_ptr<std::atomic<bool>> cancelled) override;
+    void clearParkedPull() override;
     bool isEos() const override;
     void lostState() override;
     bool isReadyToSendData() const override;
@@ -82,7 +88,12 @@ private:
     GstSample *getLastSample() const;
     void setLastBuffer(GstBuffer *buffer);
 
+    bool m_parkImmediateOutput{false};
+    ParkedPullWakeup m_parkedPullWakeup;
+    void popSampleUnlocked();
+
 protected:
+    void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};
     GstPad *m_sinkPad{nullptr};
     GstSegment m_lastSegment{};
@@ -106,9 +117,12 @@ protected:
     bool m_isSinglePathStream{false};
     int32_t m_numOfStreams{1};
     std::atomic<bool> m_hasDrm{true};
+    std::atomic<bool> m_reportOutputProtection{false};
     std::atomic<bool> m_isAsync{false};
     bool m_enableLastSample{false};
     GstBuffer *m_lastBuffer{nullptr};
+    std::mutex m_metricSubscriptionMutex;
+    std::optional<guint> m_queuedMetricSubscription{};
     firebolt::rialto::PlaybackState m_serverPlaybackState{firebolt::rialto::PlaybackState::UNKNOWN};
     firebolt::rialto::MediaSourceType m_mediaSourceType{firebolt::rialto::MediaSourceType::UNKNOWN};
     guint32 m_lastInstantRateChangeSeqnum{GST_SEQNUM_INVALID};

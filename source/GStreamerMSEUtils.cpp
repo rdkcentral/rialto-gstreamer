@@ -410,3 +410,37 @@ firebolt::rialto::StreamFormat get_stream_format(const GstStructure *structure)
 
     return format;
 }
+
+GType get_metric_subscription_flags_type()
+{
+    static const GType kType = []()
+    {
+        // Flag bit i corresponds to firebolt::rialto::MetricType with value i + 1
+        static const GFlagsValue kValues[] = {
+            {1U << 0, "Video frame drop", "video-frame-drop"},
+            {1U << 1, "Audio frame drop", "audio-frame-drop"},
+            {1U << 2, "Video decode error", "video-decode-error"},
+            {1U << 3, "Audio decode error", "audio-decode-error"},
+            {1U << 4, "Video frame repeat", "video-frame-repeat"},
+            {1U << 5, "Audio gap", "audio-gap"},
+            {1U << 6, "Buffer underflow", "buffer-underflow"},
+            {0, nullptr, nullptr},
+        };
+        return g_flags_register_static("RialtoMetricSubscription", kValues);
+    }();
+    return kType;
+}
+
+std::vector<firebolt::rialto::MetricType> get_metric_types_from_flags(guint flags)
+{
+    constexpr uint32_t kNumMetricTypes{7};
+    std::vector<firebolt::rialto::MetricType> types;
+    for (uint32_t i = 0; i < kNumMetricTypes; ++i)
+    {
+        if (flags & (1U << i))
+        {
+            types.push_back(static_cast<firebolt::rialto::MetricType>(i + 1));
+        }
+    }
+    return types;
+}

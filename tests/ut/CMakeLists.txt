@@ -36,6 +36,7 @@ add_library(
         ${CMAKE_SOURCE_DIR}/source/MessageQueue.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModeAudioPlaybackDelegate.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModePlaybackDelegate.cpp
+        ${CMAKE_SOURCE_DIR}/source/PullModeRequestPark.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModeSubtitlePlaybackDelegate.cpp
         ${CMAKE_SOURCE_DIR}/source/PullModeVideoPlaybackDelegate.cpp
         ${CMAKE_SOURCE_DIR}/source/PushModeAudioPlaybackDelegate.cpp
@@ -70,6 +71,11 @@ target_compile_options(gstRialtoTestLib
         PUBLIC
         -DPACKAGE="gstrialtosinks"
         -DVERSION="1.0"
+        )
+
+target_compile_definitions(gstRialtoTestLib
+        PRIVATE
+        RIALTO_GSTREAMER_UNIT_TESTS
         )
 
 set_target_properties(gstRialtoTestLib
@@ -111,6 +117,11 @@ target_include_directories(
         $<TARGET_PROPERTY:GstRialtoMocks,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:gstRialtoTestLib,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:gstRialtoStubs,INTERFACE_INCLUDE_DIRECTORIES>
+)
+
+target_compile_definitions(GstRialtoUnitTests
+        PRIVATE
+        RIALTO_GSTREAMER_UNIT_TESTS
 )
 
 target_link_libraries(

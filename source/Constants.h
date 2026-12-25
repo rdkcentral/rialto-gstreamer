@@ -23,6 +23,8 @@
 
 constexpr double kDefaultVolume{1.0};
 constexpr uint32_t kDefaultVolumeDuration{0};
+// Shortest duration sent for an explicit audio fade (a requested duration of 0 is sent as this value).
+constexpr uint32_t kMinAudioFadeDurationMs{1};
 constexpr firebolt::rialto::EaseType kDefaultEaseType{firebolt::rialto::EaseType::EASE_LINEAR};
 constexpr bool kDefaultMute{false};
 constexpr bool kDefaultLowLatency{false};
