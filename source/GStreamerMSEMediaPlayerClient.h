@@ -339,13 +339,15 @@ public:
     void flush(int32_t sourceId, bool resetTime);
     void setSourcePosition(int32_t sourceId, int64_t position, bool resetTime, double appliedRate = 1.0,
                            uint64_t stopPosition = GST_CLOCK_TIME_NONE);
-    void notifySourceUnavailable(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
+    void notifySourceUnavailable(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink,
+                                 const std::shared_ptr<IPullModePlaybackDelegate> &delegate = {});
     void restoreUnavailableSource(firebolt::rialto::MediaSourceType type, RialtoMSEBaseSink *sink);
     void setSubtitleOffset(int32_t sourceId, int64_t position);
     void processAudioGap(int64_t position, uint32_t duration, int64_t discontinuityGap, bool audioAac);
 
     bool attachSource(std::unique_ptr<firebolt::rialto::IMediaPipeline::MediaSource> &source,
                       RialtoMSEBaseSink *rialtoSink, const std::shared_ptr<IPullModePlaybackDelegate> &delegate);
+    void removeSource(int32_t sourceId, const RialtoMSEBaseSink *sink);
     void removeSource(int32_t sourceId);
     void handlePlaybackStateChange(firebolt::rialto::PlaybackState state);
     void handleSourceFlushed(int32_t sourceId);
@@ -409,9 +411,12 @@ private:
     int32_t m_audioStreams;
     int32_t m_videoStreams;
     int32_t m_subtitleStreams;
+    std::unordered_set<const RialtoMSEBaseSink *> m_failedSubtitleSinks;
     std::unordered_set<RialtoMSEBaseSink *> m_unavailableAudioStreams;
     std::unordered_set<RialtoMSEBaseSink *> m_unavailableVideoStreams;
     std::unordered_set<RialtoMSEBaseSink *> m_unavailableSubtitleStreams;
+    std::unordered_map<const RialtoMSEBaseSink *, std::weak_ptr<IPullModePlaybackDelegate>>
+        m_unavailableSubtitleDelegates;
     firebolt::rialto::PlaybackInfo m_playbackInfo{-1, 1.0};
     FlushAndDataSynchronizer m_flushAndDataSynchronizer;
     bool wasPlayingBeforeEos{false};
