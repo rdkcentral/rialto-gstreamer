@@ -730,6 +730,40 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleSetPtsOffsetEventSetPosition)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldHandleEosBeforeCapsAsUnavailableSubtitle)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+    allSourcesWillBeAttached();
+
+    GST_STATE_LOCK(sink);
+    const gboolean handled = rialto_mse_base_sink_event(sink->priv->m_sinkPad, GST_OBJECT_CAST(sink),
+                                                         gst_event_new_eos());
+    GST_STATE_UNLOCK(sink);
+
+    EXPECT_TRUE(handled);
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_ASYNC_DONE));
+    GstState currentState{GST_STATE_VOID_PENDING};
+    GstState pendingState{GST_STATE_VOID_PENDING};
+    EXPECT_NE(GST_STATE_CHANGE_FAILURE, gst_element_get_state(pipeline, &currentState, &pendingState, GST_SECOND));
+    EXPECT_EQ(GST_STATE_PAUSED, currentState);
+
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_)).Times(0);
+    GstCaps *caps{createDefaultCaps()};
+    setCaps(sink, caps);
+
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_PLAYING));
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND));
+    EXPECT_TRUE(waitForMessage(pipeline, GST_MESSAGE_EOS));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ERROR));
+
+    setNullState(pipeline, -1);
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldPostUnavailableEosWhilePlayingWithoutFlush)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();

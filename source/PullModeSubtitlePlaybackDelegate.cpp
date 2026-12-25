@@ -159,8 +159,10 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         break;
     }
     case GST_EVENT_EOS:
-        if (m_sourceAttachFailed.load())
+        if (m_sourceAttachFailed.load() || isAttachmentFailed() ||
+            (!m_sourceAttached && m_mediaPlayerManager.getMediaPlayerClient()))
         {
+            notifyAttachmentUnavailable();
             uint64_t eosGeneration{0};
             {
                 std::lock_guard<std::mutex> lock(m_sinkMutex);
@@ -172,18 +174,6 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
                 m_isLocalEos = true;
             }
             completePausedTransitionAndHandleEos(eosGeneration);
-            gst_event_unref(event);
-            return TRUE;
-        }
-        if (isAttachmentFailed() || (!m_sourceAttached && m_mediaPlayerManager.getMediaPlayerClient()))
-        {
-            notifyAttachmentUnavailable();
-            {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                m_isLocalEos = true;
-            }
-            completePausedTransition();
-            gst_element_post_message(m_sink, gst_message_new_eos(GST_OBJECT_CAST(m_sink)));
             gst_event_unref(event);
             return TRUE;
         }
@@ -199,7 +189,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
     {
         GstCaps *caps;
         gst_event_parse_caps(event, &caps);
-        if (m_sourceAttached || m_sourceAttachFailed.load())
+        if (m_sourceAttached || m_sourceAttachFailed.load() || isAttachmentFailed())
         {
             GST_INFO_OBJECT(m_sink, "Source already attached or attachment already failed. Skip calling attachSource");
             break;
@@ -469,7 +459,7 @@ PullModeSubtitlePlaybackDelegate::createMediaSource(GstCaps *caps) const
 
 void PullModeSubtitlePlaybackDelegate::handleEos()
 {
-    if (m_sourceAttachFailed.load())
+    if (m_sourceAttachFailed.load() || isAttachmentFailed())
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         m_isEos = true;
