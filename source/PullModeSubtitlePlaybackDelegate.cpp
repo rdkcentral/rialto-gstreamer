@@ -139,7 +139,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
             std::lock_guard<std::mutex> lock(m_mutex);
             m_isLocalEos = false;
         }
-        if (m_sourceAttachFailed.load())
+        if (m_sourceAttachFailed.load() || isAttachmentFailed())
         {
             gboolean resetTime{FALSE};
             gst_event_parse_flush_stop(event, &resetTime);
@@ -179,7 +179,7 @@ gboolean PullModeSubtitlePlaybackDelegate::handleEvent(GstPad *pad, GstObject *p
         }
         break;
     case GST_EVENT_FLUSH_START:
-        if (m_sourceAttachFailed.load())
+        if (m_sourceAttachFailed.load() || isAttachmentFailed())
         {
             std::lock_guard<std::mutex> lock(m_sinkMutex);
             m_eosGeneration.fetch_add(1);

@@ -350,6 +350,12 @@ void PullModePlaybackDelegate::postAsyncStart()
     gst_element_post_message(GST_ELEMENT_CAST(m_sink), gst_message_new_async_start(GST_OBJECT(m_sink)));
 }
 
+bool PullModePlaybackDelegate::isEosCallbackValid(uint64_t transitionGeneration, uint64_t eosGeneration) const
+{
+    return m_transitionGeneration.load() == transitionGeneration && m_eosGeneration.load() == eosGeneration &&
+           !m_isTeardown.load() && !m_isSinkFlushOngoing && !m_isServerFlushOngoing;
+}
+
 bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eosGeneration)
 {
     const uint64_t transitionGeneration{m_transitionGeneration.load()};
@@ -377,9 +383,8 @@ bool PullModePlaybackDelegate::completePausedTransitionAndHandleEos(uint64_t eos
 
             {
                 std::lock_guard<std::mutex> sinkLock(data->delegate->m_sinkMutex);
-                const bool eosValid{transitionValid && data->delegate->m_eosGeneration.load() == data->eosGeneration &&
-                                    !data->delegate->m_isTeardown.load() && !data->delegate->m_isSinkFlushOngoing &&
-                                    !data->delegate->m_isServerFlushOngoing};
+                const bool eosValid{transitionValid &&
+                                    data->delegate->isEosCallbackValid(data->transitionGeneration, data->eosGeneration)};
                 const GstState currentState{GST_STATE(element)};
                 if (eosValid && (currentState == GST_STATE_PAUSED || currentState == GST_STATE_PLAYING))
                 {

@@ -97,6 +97,7 @@ private:
 
 protected:
     void postAsyncDone();
+    bool isEosCallbackValid(uint64_t transitionGeneration, uint64_t eosGeneration) const;
     bool completePausedTransitionAndHandleEos(uint64_t eosGeneration);
     void setParkImmediateOutput(bool immediateOutput);
     GstElement *m_sink{nullptr};

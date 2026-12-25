@@ -44,6 +44,7 @@ public:
     using PullModePlaybackDelegate::completePausedTransition;
     using PullModePlaybackDelegate::completePausedTransitionAndHandleEos;
     using PullModePlaybackDelegate::invalidatePausedTransition;
+    using PullModePlaybackDelegate::isEosCallbackValid;
 
     void queueSample(GstSample *sample) { m_samples.push(sample); }
     void markFlushOngoing() { m_isSinkFlushOngoing = true; }
@@ -394,6 +395,8 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreEosCallbackMadeStaleByFlush)
     EXPECT_EQ(std::future_status::ready, queued.wait_for(std::chrono::seconds(1)));
     delegate->markFlushOngoing();
     delegate->invalidateEosGeneration();
+    const uint64_t staleTransition = delegate->eosGenerationSnapshot();
+    EXPECT_FALSE(delegate->isEosCallbackValid(staleTransition, staleTransition));
     GST_STATE_UNLOCK(sink);
 
     EXPECT_TRUE(queued.get());
@@ -425,6 +428,8 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreEosCallbackMadeStaleByTeardown
     EXPECT_EQ(std::future_status::ready, queued.wait_for(std::chrono::seconds(1)));
     delegate->markTeardown();
     delegate->invalidateEosGeneration();
+    const uint64_t staleTransition = delegate->eosGenerationSnapshot();
+    EXPECT_FALSE(delegate->isEosCallbackValid(staleTransition, staleTransition));
     GST_STATE_UNLOCK(sink);
 
     EXPECT_TRUE(queued.get());
