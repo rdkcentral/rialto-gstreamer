@@ -42,8 +42,16 @@ public:
     explicit PausedCompletionDelegate(GstElement *sink) : PullModeSubtitlePlaybackDelegate(sink) {}
     using PullModePlaybackDelegate::clearBuffers;
     using PullModePlaybackDelegate::completePausedTransition;
+    using PullModePlaybackDelegate::completePausedTransitionAndHandleEos;
+    using PullModePlaybackDelegate::invalidatePausedTransition;
 
     void queueSample(GstSample *sample) { m_samples.push(sample); }
+    void markFlushOngoing() { m_isSinkFlushOngoing = true; }
+    void clearFlushOngoing() { m_isSinkFlushOngoing = false; }
+    void markTeardown() { m_isTeardown = true; }
+    void clearTeardown() { m_isTeardown = false; }
+    void invalidateEosGeneration() { m_eosGeneration.fetch_add(1); }
+    uint64_t eosGenerationSnapshot() const { return m_eosGeneration.load(); }
 };
 } // namespace
 
@@ -362,6 +370,68 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldCompleteUnavailableEosReceivedBefore
     EXPECT_CALL(m_mediaPipelineMock, stop()).WillOnce(Return(true));
     EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, gst_element_set_state(pipeline, GST_STATE_NULL));
     gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreEosCallbackMadeStaleByFlush)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    auto delegate = std::make_shared<PausedCompletionDelegate>(GST_ELEMENT_CAST(sink));
+    rialto_mse_base_sink_initialise_delegate(sink, delegate);
+
+
+    delegate->postAsyncStart();
+
+    GST_STATE_LOCK(sink);
+    auto queued = std::async(std::launch::async,
+                             [delegate]()
+                             {
+                                 const uint64_t eosGeneration = delegate->eosGenerationSnapshot();
+                                 return delegate->completePausedTransitionAndHandleEos(eosGeneration);
+                             });
+    EXPECT_EQ(std::future_status::ready, queued.wait_for(std::chrono::seconds(1)));
+    delegate->markFlushOngoing();
+    delegate->invalidateEosGeneration();
+    GST_STATE_UNLOCK(sink);
+
+    EXPECT_TRUE(queued.get());
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_EOS));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ASYNC_DONE));
+
+    delegate->clearFlushOngoing();
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldIgnoreEosCallbackMadeStaleByTeardown)
+{
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    auto delegate = std::make_shared<PausedCompletionDelegate>(GST_ELEMENT_CAST(sink));
+    rialto_mse_base_sink_initialise_delegate(sink, delegate);
+
+
+    delegate->postAsyncStart();
+
+    GST_STATE_LOCK(sink);
+    auto queued = std::async(std::launch::async,
+                             [delegate]()
+                             {
+                                 const uint64_t eosGeneration = delegate->eosGenerationSnapshot();
+                                 return delegate->completePausedTransitionAndHandleEos(eosGeneration);
+                             });
+    EXPECT_EQ(std::future_status::ready, queued.wait_for(std::chrono::seconds(1)));
+    delegate->markTeardown();
+    delegate->invalidateEosGeneration();
+    GST_STATE_UNLOCK(sink);
+
+    EXPECT_TRUE(queued.get());
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_EOS));
+    EXPECT_FALSE(getMessages(pipeline).contains(GST_MESSAGE_ASYNC_DONE));
+
+    delegate->clearTeardown();
     gst_object_unref(pipeline);
 }
 
