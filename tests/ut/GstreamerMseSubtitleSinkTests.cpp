@@ -21,6 +21,10 @@
 #include "RialtoGStreamerMSESubtitleSink.h"
 #include "RialtoGstTest.h"
 
+#include <chrono>
+#include <future>
+#include <thread>
+
 using testing::_;
 using testing::DoAll;
 using testing::Return;
@@ -194,6 +198,58 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldAttachSourceWithQueuedProperties)
     gst_object_unref(pipeline);
 }
 
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldApplyMuteQueuedDuringSourceAttachment)
+{
+    constexpr int32_t kSourceId{42};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+
+    setPausedState(pipeline, sink);
+
+    std::promise<void> attachStartedPromise;
+    std::promise<void> resumeAttachPromise;
+    std::shared_future<void> resumeAttach{resumeAttachPromise.get_future()};
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_))
+        .WillOnce(
+            [&](auto &source)
+            {
+                source->setId(kSourceId);
+                attachStartedPromise.set_value();
+                resumeAttach.wait();
+                return true;
+            });
+    allSourcesWillBeAttached();
+    EXPECT_CALL(m_mediaPipelineMock, setMute(kSourceId, kMute)).WillOnce(Return(true));
+
+    GstCaps *caps{createDefaultCaps()};
+    std::promise<void> muteSetterStartedPromise;
+    std::promise<void> muteSetterCompletedPromise;
+    std::thread attachThread{[&]() { setCaps(sink, caps); }};
+    const bool attachStarted{attachStartedPromise.get_future().wait_for(std::chrono::seconds{5}) ==
+                             std::future_status::ready};
+    std::thread muteSetterThread{[&]()
+                                 {
+                                     muteSetterStartedPromise.set_value();
+                                     g_object_set(sink, "mute", kMute, nullptr);
+                                     muteSetterCompletedPromise.set_value();
+                                 }};
+    const bool muteSetterStarted{muteSetterStartedPromise.get_future().wait_for(std::chrono::seconds{5}) ==
+                                 std::future_status::ready};
+    const bool muteSetterCompleted{muteSetterCompletedPromise.get_future().wait_for(std::chrono::seconds{5}) ==
+                                   std::future_status::ready};
+    resumeAttachPromise.set_value();
+    muteSetterThread.join();
+    attachThread.join();
+
+    EXPECT_TRUE(attachStarted);
+    EXPECT_TRUE(muteSetterStarted);
+    EXPECT_TRUE(muteSetterCompleted);
+    setNullState(pipeline, kSourceId);
+
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
 TEST_F(GstreamerMseSubtitleSinkTests, ShouldSetAndGetMuteProperty)
 {
     RialtoMSEBaseSink *sink = createSubtitleSink();
@@ -353,6 +409,67 @@ TEST_F(GstreamerMseSubtitleSinkTests, ShouldSendQosEvent)
 
     setNullState(pipeline, kSourceId);
 
+    gst_caps_unref(caps);
+    gst_object_unref(pipeline);
+}
+
+TEST_F(GstreamerMseSubtitleSinkTests, ShouldApplyLatestOffsetQueuedDuringSourceAttachment)
+{
+    constexpr guint64 kOffset{4325};
+    constexpr guint64 kLatestOffset{6789};
+    RialtoMSEBaseSink *sink = createSubtitleSink();
+    GstElement *pipeline = createPipelineWithSink(sink);
+    setPausedState(pipeline, sink);
+    constexpr int32_t kSourceId{42};
+    std::promise<void> attachStartedPromise;
+    std::promise<void> resumeAttachPromise;
+    auto resumeAttach = resumeAttachPromise.get_future().share();
+    EXPECT_CALL(m_mediaPipelineMock, attachSource(_))
+        .WillOnce(
+            [&](auto &source)
+            {
+                source->setId(kSourceId);
+                attachStartedPromise.set_value();
+                resumeAttach.wait();
+                return true;
+            });
+    allSourcesWillBeAttached();
+    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSourceId, kOffset)).Times(0);
+    EXPECT_CALL(m_mediaPipelineMock, setSubtitleOffset(kSourceId, kLatestOffset)).WillOnce(Return(true));
+    GstCaps *caps{createDefaultCaps()};
+    std::thread attachThread{[&]() { setCaps(sink, caps); }};
+    const bool attachStarted = attachStartedPromise.get_future().wait_for(std::chrono::seconds{5}) ==
+                               std::future_status::ready;
+    std::promise<void> offsetThreadCompletedPromise;
+    std::shared_future<void> offsetThreadCompleted{offsetThreadCompletedPromise.get_future()};
+    bool offsetsAccepted{false};
+    std::thread offsetThread{
+        [&]()
+        {
+            offsetsAccepted = true;
+            for (const auto offset : {kOffset, kLatestOffset})
+            {
+                GstStructure *structure{gst_structure_new("set-pts-offset", "pts-offset", G_TYPE_UINT64, offset, nullptr)};
+                const bool accepted =
+                    gst_pad_send_event(sink->priv->m_sinkPad,
+                                       gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM_OOB, structure));
+                offsetsAccepted = offsetsAccepted && accepted;
+            }
+            offsetThreadCompletedPromise.set_value();
+        }};
+
+    const bool offsetCompleted{offsetThreadCompleted.wait_for(std::chrono::seconds{5}) == std::future_status::ready};
+    resumeAttachPromise.set_value();
+    if (offsetThread.joinable())
+    {
+        offsetThread.join();
+    }
+    attachThread.join();
+
+    EXPECT_TRUE(attachStarted);
+    EXPECT_TRUE(offsetCompleted);
+    EXPECT_TRUE(offsetsAccepted);
+    setNullState(pipeline, kSourceId);
     gst_caps_unref(caps);
     gst_object_unref(pipeline);
 }
